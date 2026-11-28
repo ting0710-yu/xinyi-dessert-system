@@ -1411,7 +1411,7 @@
             }else if(state.storeId==='nanxi'){
                 const target=document.createElement('span');
                 target.className='w-full text-center mt-1 font-bold text-[#7B6065]';
-                target.textContent='南西防呆：10–11:30 ×1｜11:30–閉店前30分 ×2｜最後30分 ×1';
+                target.textContent='南西防呆：10–12 ×1｜一～四 12–19 ×2、19–22 ×1｜五六日 12–20 ×2、20後 ×1';
                 el.appendChild(target);
             }
         }
@@ -1511,13 +1511,23 @@
         const getCoverageSlotsForDate=dateStr=>{
             if(state.storeId==='nanxi'){
                 const day=new Date(dateStr+'T00:00:00').getDay();
+                const friSatSun=day===5||day===6||day===0;
                 const friSat=day===5||day===6;
-                const dualEnd=friSat?'22:00':'21:30';
-                const close=friSat?'22:30':'22:00';
+
+                if(friSatSun){
+                    const close=friSat?'22:30':'22:00';
+                    return[
+                        {start:'10:00',end:'12:00',required:1,label:'10:00–12:00'},
+                        {start:'12:00',end:'20:00',required:2,label:'12:00–20:00'},
+                        {start:'20:00',end:close,required:1,label:`20:00–${close}`}
+                    ];
+                }
+
+                // 週一～週四：12:00–19:00 維持 2 人；19:00 後 1 人即可。
                 return[
-                    {start:'10:00',end:'11:30',required:1,label:'10:00–11:30'},
-                    {start:'11:30',end:dualEnd,required:2,label:`11:30–${dualEnd}`},
-                    {start:dualEnd,end:close,required:1,label:`${dualEnd}–${close}`}
+                    {start:'10:00',end:'12:00',required:1,label:'10:00–12:00'},
+                    {start:'12:00',end:'19:00',required:2,label:'12:00–19:00'},
+                    {start:'19:00',end:'22:00',required:1,label:'19:00–22:00'}
                 ];
             }
             return Array.isArray(currentStore().coverageSlots)?currentStore().coverageSlots:[];
@@ -1594,7 +1604,7 @@
             const rule=getEl('reminder-store-rule');
             if(rule){
                 if(state.storeId==='ntu')rule.textContent='台大店採「時段人數防呆」：10:00–11:00 至少 1 人；11:00–14:00 至少 2 人；14:00–16:00 至少 1 人；16:00–20:00 至少 2 人。班型可自由組合。';
-                else if(state.storeId==='nanxi')rule.textContent='誠品南西店：每日 10:00 到班。週日～週四 22:00 收店、週五週六 22:30 收店；11:30 起到閉店前 30 分鐘至少 2 人，開店到 11:30 與最後 30 分鐘至少 1 人。';
+                else if(state.storeId==='nanxi')rule.textContent='誠品南西店：10:00–12:00 維持 1 人；週一～週四 12:00–19:00 維持 2 人、19:00–22:00 維持 1 人；週五、六、日 12:00–20:00 維持 2 人，20:00 後維持 1 人。週五、六營業至 22:30。';
                 else rule.textContent='信義店週一至週五：可排全班 08:00–17:00，或早班 08:00–12:00＋晚班 12:00–17:00。';
             }
             const dates=getOpenDatesForMonth(),results=dates.map(date=>({date,...getScheduleCoverage(date)})),missing=results.filter(x=>!x.complete);
@@ -1899,10 +1909,12 @@
                     if(state.storeId==='ntu'){
                         coverageEl.textContent='✓ 人力完整：10–11 至少1人、11–14至少2人、14–16至少1人、16–20至少2人。';
                     }else if(state.storeId==='nanxi'){
-                        const day=new Date(date+'T00:00:00').getDay(),friSat=day===5||day===6;
-                        coverageEl.textContent=friSat
-                            ?'✓ 人力完整：10–11:30至少1人、11:30–22:00至少2人、22:00–22:30至少1人。'
-                            :'✓ 人力完整：10–11:30至少1人、11:30–21:30至少2人、21:30–22:00至少1人。';
+                        const day=new Date(date+'T00:00:00').getDay();
+                        const friSatSun=day===5||day===6||day===0;
+                        const friSat=day===5||day===6;
+                        coverageEl.textContent=friSatSun
+                            ?`✓ 人力完整：10–12至少1人、12–20至少2人、20–${friSat?'22:30':'22:00'}至少1人。`
+                            :'✓ 人力完整：10–12至少1人、12–19至少2人、19–22至少1人。';
                     }else coverageEl.textContent='✓ 今日排班完整。';
                     coverageEl.classList.remove('hidden');
                 }else{
