@@ -582,9 +582,10 @@
             </div>
             <div class="text-center text-xs text-stone-400 font-bold" id="report-date-range"></div>
             <div class="flex border-b border-stone-200">
-                <button onclick="switchReportTab('chart')" id="subtab-chart" class="flex-1 py-2 text-sm font-bold text-coffee-700 border-b-2 border-coffee-600 transition-all">收支趨勢</button>
-                <button onclick="switchReportTab('stock')" id="subtab-stock" class="flex-1 py-2 text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">叫貨分析</button>
-                <button onclick="switchReportTab('attn')" id="subtab-attn" class="flex-1 py-2 text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">出勤率</button>
+                <button onclick="switchReportTab('chart')" id="subtab-chart" class="flex-1 py-2 text-xs sm:text-sm font-bold text-coffee-700 border-b-2 border-coffee-600 transition-all">收支趨勢</button>
+                <button onclick="switchReportTab('stock')" id="subtab-stock" class="flex-1 py-2 text-xs sm:text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">叫貨分析</button>
+                <button onclick="switchReportTab('attn')" id="subtab-attn" class="flex-1 py-2 text-xs sm:text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">出勤率</button>
+                <button onclick="switchReportTab('payroll')" id="subtab-payroll" class="flex-1 py-2 text-xs sm:text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">人事成本</button>
             </div>
             
             <!-- Chart & Stock View -->
@@ -609,6 +610,44 @@
                      <div id="attn-stats-list" class="space-y-3"></div>
                      <div id="attn-stats-empty" class="text-center text-stone-400 text-xs py-4">無排班或打卡紀錄</div>
                  </div>
+            </div>
+
+            <!-- Payroll / Labor Cost View -->
+            <div id="report-payroll" class="hidden space-y-3">
+                <section class="bg-white p-4 rounded-2xl shadow-sm border border-stone-100">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <div class="text-[11px] tracking-[0.12em] font-bold text-[#957D82]">LABOR COST</div>
+                            <h4 class="font-bold text-coffee-800 mt-1">本期人事成本</h4>
+                            <div id="payroll-report-period" class="text-xs text-stone-400 mt-1">—</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-[10px] text-stone-400">全店合計</div>
+                            <div id="payroll-report-total" class="text-2xl font-bold text-[#655457] font-mono">$0</div>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 mt-4">
+                        <div class="bg-stone-50 rounded-xl p-2.5 text-center">
+                            <div class="text-[10px] text-stone-400">基本薪資</div>
+                            <div id="payroll-base-total" class="text-sm font-bold text-coffee-700 mt-1">$0</div>
+                        </div>
+                        <div class="bg-red-50 rounded-xl p-2.5 text-center">
+                            <div class="text-[10px] text-red-400">假日加給</div>
+                            <div id="payroll-holiday-total" class="text-sm font-bold text-red-600 mt-1">$0</div>
+                        </div>
+                        <div class="bg-green-50 rounded-xl p-2.5 text-center">
+                            <div class="text-[10px] text-green-600">激勵獎金</div>
+                            <div id="payroll-bonus-total" class="text-sm font-bold text-green-700 mt-1">$0</div>
+                        </div>
+                    </div>
+                </section>
+
+                <div id="payroll-report-loading" class="bg-white rounded-2xl p-6 text-center text-xs text-stone-400 border border-stone-100">正在整理各店薪資…</div>
+                <div id="payroll-store-list" class="space-y-3"></div>
+
+                <div class="bg-[#F5EFEC] border border-[#E8DAD6] rounded-2xl p-3 text-[11px] leading-relaxed text-[#7B6664]">
+                    跨店夥伴的基本薪資與假日加給會歸到實際排班的分店；激勵獎金依本期跨店總工時計算一次，再按各店工時比例分攤，避免重複計入人事成本。
+                </div>
             </div>
         </div>
 
@@ -1012,6 +1051,37 @@
                 label:'舊制整月'
             };
         };
+        const payrollBonusForHours = hours => {
+            const h=Number(hours)||0;
+            return h>=160?2000:h>=120?1500:h>=80?1000:h>=40?500:0;
+        };
+        const payrollEmployeeKey = (shift, emp) => {
+            const email=normalizeEmail(shift?.email||emp?.email||'');
+            if(email)return 'email:'+email;
+            const id=shift?.employeeId||emp?.id;
+            if(id)return 'id:'+id;
+            return 'name:'+String(shift?.name||emp?.name||'未知夥伴').trim();
+        };
+        const getStoreShiftPaidHours = (shift,storeId) => {
+            const def=(STORE_CONFIG[storeId]?.shifts||[]).find(x=>x.name===shift?.shift)||{};
+            const h=Number(shift?.paidHours??def.paidHours??0);
+            return Number.isFinite(h)&&h>0?h:0;
+        };
+        const findEmployeeForShift = (employees,shift) => {
+            if(!Array.isArray(employees))return null;
+            if(shift?.employeeId){
+                const byId=employees.find(e=>e.id===shift.employeeId);
+                if(byId)return byId;
+            }
+            const email=normalizeEmail(shift?.email||'');
+            if(email){
+                const byEmail=employees.find(e=>normalizeEmail(e.email||'')===email);
+                if(byEmail)return byEmail;
+            }
+            return employees.find(e=>e.name===shift?.name)||null;
+        };
+        let payrollReportRequestId=0;
+
         const formatShortDate = dateStr => {
             const [,m,d]=String(dateStr||'').split('-');
             return m&&d?`${Number(m)}/${Number(d)}`:dateStr;
@@ -2030,7 +2100,7 @@
         window.safeDeleteTx=id=>{if(isAdmin())Modal.show({type:'confirm',title:'刪除',message:'確定刪除此紀錄？',onConfirm:()=>deleteDoc(getDocRef('transactions',id))});};
         window.setType=t=>{state.type=t;const i=getEl('btn-in'),o=getEl('btn-out');getEl('income-options').classList.toggle('hidden',t!=='in');getEl('expense-options').classList.toggle('hidden',t==='in');i.className=t==='in'?'flex-1 py-2.5 rounded-lg text-sm font-bold bg-green-600 text-white shadow-sm':'flex-1 py-2.5 rounded-lg text-sm font-bold text-gray-400';o.className=t==='out'?'flex-1 py-2.5 rounded-lg text-sm font-bold bg-red-400 text-white shadow-sm':'flex-1 py-2.5 rounded-lg text-sm font-bold text-gray-400';};
         window.updateItemSelect=()=>{const cat=getEl('cat-select').value,is=getEl('item-select'),ci=getEl('custom-note'),ar=getEl('select-arrow'),sd=getEl('stock-details');is.innerHTML='';if(cat==='stock'){is.classList.remove('hidden');ar.classList.remove('hidden');ci.classList.add('hidden');sd.classList.remove('hidden');CONFIG.items.forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;is.appendChild(o);});}else{sd.classList.add('hidden');const fixed=['rent','mgmt'].includes(cat);is.classList.add('hidden');ar.classList.add('hidden');ci.classList.toggle('hidden',fixed);}};
-        window.switchReportTab=v=>{state.reportView=v;['chart','stock','attn'].forEach(k=>{getEl('report-'+k).classList.toggle('hidden',k!==v);const b=getEl('subtab-'+k);b.classList.toggle('text-coffee-700',k===v);b.classList.toggle('border-coffee-600',k===v);b.classList.toggle('text-stone-400',k!==v);b.classList.toggle('border-transparent',k!==v);});};
+        window.switchReportTab=v=>{state.reportView=v;['chart','stock','attn','payroll'].forEach(k=>{getEl('report-'+k)?.classList.toggle('hidden',k!==v);const b=getEl('subtab-'+k);if(!b)return;b.classList.toggle('text-coffee-700',k===v);b.classList.toggle('border-coffee-600',k===v);b.classList.toggle('text-stone-400',k!==v);b.classList.toggle('border-transparent',k!==v);});if(v==='payroll')renderPayrollReport();};
         window.changeReportPeriod=p=>{state.reportPeriod=p;['month','quarter','half','year'].forEach(k=>{getEl('rp-'+k).className=k===p?'flex-1 py-1.5 rounded-lg text-xs font-bold bg-white text-coffee-700 shadow-sm transition-all':'flex-1 py-1.5 rounded-lg text-xs font-bold text-stone-500 transition-all';});renderReport();};
 
         function renderStaff(){
@@ -2120,6 +2190,184 @@
 
         function render(){const c=state.transactions.filter(t=>t.date?.startsWith(state.currentMonth));let inc=0,exp=0;c.forEach(t=>t.type==='in'?inc+=Number(t.amount)||0:exp+=Number(t.amount)||0);setText('disp-income',formatMoney(inc));setText('disp-expense',formatMoney(exp));const net=inc-exp,ne=getEl('disp-net');if(ne){ne.textContent=formatMoney(net);ne.className=`text-xl font-bold font-mono ${net>=0?'text-coffee-700':'text-red-500'}`;}const tb=getEl('transaction-list');if(tb){tb.innerHTML='';getEl('empty-msg').classList.toggle('hidden',c.length>0);c.forEach(t=>{let name=t.name;if(t.qty&&t.cat==='stock')name+=` <span class="text-[10px] bg-orange-100 px-1 rounded">${t.qty}${t.unit}</span>`;const d=document.createElement('div');d.className='flex justify-between items-center p-4';d.innerHTML=`<div><div class="text-xs text-stone-400">${t.date.slice(5)}</div><b class="text-sm">${name}</b></div><div class="flex items-center gap-2"><b class="${t.type==='in'?'text-green-600':'text-coffee-700'}">${formatMoney(t.amount)}</b><button onclick="safeDeleteTx('${t.id}')" class="text-stone-300">✕</button></div>`;tb.appendChild(d);});}}
 
+        async function renderPayrollReport(){
+            const list=getEl('payroll-store-list'),loading=getEl('payroll-report-loading');
+            if(!list||!loading)return;
+
+            const requestId=++payrollReportRequestId;
+            const cycle=getPayrollCycle(state.currentMonth);
+            const [payYear,payMonth]=String(cycle.payrollMonth||'').split('-');
+            setText('payroll-report-period',`${payYear} 年 ${Number(payMonth)} 月薪資｜${formatShortDate(cycle.start)}～${formatShortDate(cycle.end)}｜${formatShortDate(cycle.payday)} 發薪`);
+            loading.classList.remove('hidden');
+            loading.textContent='正在整理各店薪資…';
+            list.innerHTML='';
+
+            try{
+                const storeIds=Object.keys(STORE_CONFIG);
+                const rawStores=await Promise.all(storeIds.map(async storeId=>{
+                    const [empSnap,shiftSnap]=await Promise.all([
+                        getDocs(collection(db,'stores',storeId,'employees')),
+                        getDocs(collection(db,'stores',storeId,'shifts'))
+                    ]);
+                    const employees=[];
+                    empSnap.forEach(d=>employees.push({id:d.id,...d.data()}));
+                    const shifts=[];
+                    shiftSnap.forEach(d=>{
+                        const x={id:d.id,...d.data()};
+                        if(x.date&&x.date>=cycle.start&&x.date<=cycle.end)shifts.push(x);
+                    });
+                    return{storeId,employees,shifts};
+                }));
+
+                if(requestId!==payrollReportRequestId)return;
+
+                const globalEmployees=new Map();
+                const stores={};
+                storeIds.forEach(storeId=>stores[storeId]={
+                    storeId,
+                    name:STORE_CONFIG[storeId].name,
+                    hours:0,
+                    holidayHours:0,
+                    basePay:0,
+                    holidayExtra:0,
+                    bonus:0,
+                    total:0,
+                    employees:new Map()
+                });
+
+                rawStores.forEach(store=>{
+                    store.shifts.forEach(shift=>{
+                        const emp=findEmployeeForShift(store.employees,shift);
+                        const hours=getStoreShiftPaidHours(shift,store.storeId);
+                        if(!hours)return;
+                        const wage=Number(emp?.wage)||210;
+                        const holiday=Boolean(HOLIDAYS[shift.date]);
+                        const key=payrollEmployeeKey(shift,emp);
+                        const name=emp?.name||shift.name||'未知夥伴';
+
+                        if(!globalEmployees.has(key)){
+                            globalEmployees.set(key,{key,name,email:normalizeEmail(emp?.email||shift.email||''),hours:0,stores:new Map()});
+                        }
+                        const global=globalEmployees.get(key);
+                        global.name=global.name||name;
+                        global.hours+=hours;
+
+                        if(!global.stores.has(store.storeId)){
+                            global.stores.set(store.storeId,{
+                                storeId:store.storeId,name,hours:0,holidayHours:0,basePay:0,holidayExtra:0,bonus:0,total:0,wage
+                            });
+                        }
+                        const part=global.stores.get(store.storeId);
+                        part.hours+=hours;
+                        if(holiday)part.holidayHours+=hours;
+                        part.basePay+=hours*wage;
+                        if(holiday)part.holidayExtra+=hours*wage;
+
+                        const storeAgg=stores[store.storeId];
+                        storeAgg.hours+=hours;
+                        if(holiday)storeAgg.holidayHours+=hours;
+                        storeAgg.basePay+=hours*wage;
+                        if(holiday)storeAgg.holidayExtra+=hours*wage;
+                    });
+                });
+
+                // 每位跨店夥伴的激勵獎金只計算一次，再按各店工時比例分攤。
+                globalEmployees.forEach(global=>{
+                    const bonus=payrollBonusForHours(global.hours);
+                    const parts=[...global.stores.values()].sort((a,b)=>a.storeId.localeCompare(b.storeId));
+                    let remaining=bonus;
+                    parts.forEach((part,index)=>{
+                        const alloc=index===parts.length-1
+                            ?remaining
+                            :Math.min(remaining,Math.round(bonus*(part.hours/global.hours)));
+                        remaining-=alloc;
+                        part.bonus=alloc;
+                        part.total=Math.round(part.basePay+part.holidayExtra+part.bonus);
+
+                        const storeAgg=stores[part.storeId];
+                        storeAgg.bonus+=part.bonus;
+                        storeAgg.total+=part.total;
+                        storeAgg.employees.set(global.key,{...part,key:global.key,name:global.name,email:global.email});
+                    });
+                });
+
+                // 沒有跨店全域資料時仍確保總額等於薪資組成。
+                Object.values(stores).forEach(store=>{
+                    store.basePay=Math.round(store.basePay);
+                    store.holidayExtra=Math.round(store.holidayExtra);
+                    store.bonus=Math.round(store.bonus);
+                    store.total=Math.round(store.basePay+store.holidayExtra+store.bonus);
+                });
+
+                const totals=Object.values(stores).reduce((acc,store)=>{
+                    acc.basePay+=store.basePay;
+                    acc.holidayExtra+=store.holidayExtra;
+                    acc.bonus+=store.bonus;
+                    acc.total+=store.total;
+                    acc.hours+=store.hours;
+                    return acc;
+                },{basePay:0,holidayExtra:0,bonus:0,total:0,hours:0});
+
+                setText('payroll-report-total',formatMoney(totals.total));
+                setText('payroll-base-total',formatMoney(totals.basePay));
+                setText('payroll-holiday-total',formatMoney(totals.holidayExtra));
+                setText('payroll-bonus-total',formatMoney(totals.bonus));
+
+                Object.values(stores).forEach(store=>{
+                    const card=document.createElement('section');
+                    card.className='bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden';
+                    const share=totals.total?Math.round(store.total/totals.total*100):0;
+                    const employeeRows=[...store.employees.values()].sort((a,b)=>b.total-a.total);
+                    card.innerHTML=`
+                        <div class="p-4">
+                            <div class="flex items-start justify-between gap-3">
+                                <div>
+                                    <div class="font-bold text-[#655457]">${store.name}</div>
+                                    <div class="text-[11px] text-stone-400 mt-1">${store.hours.toFixed(1)} 小時｜全店人事成本 ${share}%</div>
+                                </div>
+                                <div class="text-right">
+                                    <div class="text-xl font-bold text-coffee-800 font-mono">${formatMoney(store.total)}</div>
+                                    <div class="text-[10px] text-stone-400 mt-1">基本 ${formatMoney(store.basePay)}＋假日 ${formatMoney(store.holidayExtra)}＋獎金 ${formatMoney(store.bonus)}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="border-t border-stone-100 px-4 py-2 bg-stone-50/60">
+                            <div class="text-[10px] font-bold tracking-wider text-stone-400">夥伴薪資明細</div>
+                        </div>
+                        <div class="payroll-employee-rows divide-y divide-stone-100"></div>
+                    `;
+                    const rows=card.querySelector('.payroll-employee-rows');
+                    if(!employeeRows.length){
+                        rows.innerHTML='<div class="p-4 text-xs text-center text-stone-400">本期無排班薪資</div>';
+                    }else{
+                        employeeRows.forEach(emp=>{
+                            const row=document.createElement('div');
+                            row.className='p-3 flex items-center justify-between gap-3 text-sm';
+                            row.innerHTML=`
+                                <div class="min-w-0">
+                                    <div class="font-bold text-[#655457] truncate">${emp.name}</div>
+                                    <div class="text-[10px] text-stone-400 mt-0.5">${emp.hours.toFixed(1)}h｜時薪 $${emp.wage}${emp.holidayHours? `｜法定假日 ${emp.holidayHours.toFixed(1)}h`:''}</div>
+                                </div>
+                                <div class="text-right shrink-0">
+                                    <div class="font-bold text-coffee-800">${formatMoney(emp.total)}</div>
+                                    <div class="text-[10px] text-stone-400">${emp.bonus? `含獎金 ${formatMoney(emp.bonus)}`:'無獎金'}</div>
+                                </div>
+                            `;
+                            rows.appendChild(row);
+                        });
+                    }
+                    list.appendChild(card);
+                });
+
+                loading.classList.add('hidden');
+            }catch(err){
+                console.error('renderPayrollReport failed',err);
+                if(requestId!==payrollReportRequestId)return;
+                loading.classList.remove('hidden');
+                loading.textContent='人事成本讀取失敗：'+(err.message||'請稍後重新開啟報表');
+            }
+        }
+
         function renderReport(){const range=getRange(state.reportPeriod,state.currentMonth),c=calcStats(state.transactions,range.start,range.end),p=calcStats(state.transactions,range.pStart,range.pEnd);setText('report-date-range',`${range.start} ~ ${range.end}`);const sc=(id,cv,pv)=>{setText(id+'-curr',formatMoney(cv));const diff=cv-pv,pct=pv?Math.round(diff/Math.abs(pv)*100):(cv?100:0);getEl(id+'-diff').innerHTML=`<span class="${diff>=0?'text-green-600':'text-red-500'} font-bold">${diff>=0?'▲':'▼'} ${Math.abs(pct)}%</span><span class="text-stone-400 ml-1">vs 上期 ${formatMoney(pv)}</span>`;};sc('comp-inc',c.inc,p.inc);sc('comp-net',c.net,p.net);const ct=getEl('pie-chart'),ld=getEl('pie-legend');ct.innerHTML='';ld.innerHTML='';const map={};c.txs.filter(t=>t.type==='out').forEach(t=>map[t.name]=(map[t.name]||0)+Number(t.amount||0));const data=Object.entries(map).map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value);if(!data.length)ct.innerHTML='<text x="50" y="50" text-anchor="middle" fill="#ccc" font-size="10" transform="rotate(90 50 50)">無資料</text>';else{const total=data.reduce((s,x)=>s+x.value,0);let angle=0;data.forEach((x,i)=>{const pc=x.value/total,deg=pc*360,color=CONFIG.colors[i%CONFIG.colors.length],x1=50+40*Math.cos(Math.PI*angle/180),y1=50+40*Math.sin(Math.PI*angle/180),x2=50+40*Math.cos(Math.PI*(angle+deg)/180),y2=50+40*Math.sin(Math.PI*(angle+deg)/180),path=data.length===1?'M 50 50 m -40 0 a 40 40 0 1 0 80 0 a 40 40 0 1 0 -80 0':`M 50 50 L ${x1} ${y1} A 40 40 0 ${deg>180?1:0} 1 ${x2} ${y2} Z`;const pth=document.createElementNS('http://www.w3.org/2000/svg','path');pth.setAttribute('d',path);pth.setAttribute('fill',color);pth.setAttribute('stroke','#fff');ct.appendChild(pth);angle+=deg;const item=document.createElement('div');item.innerHTML=`<span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:${color}"></span>${x.name} ${Math.round(pc*100)}%`;ld.appendChild(item);});}const sl=getEl('stock-list');sl.innerHTML='';const items=Object.keys(c.stock);getEl('stock-empty-msg').classList.toggle('hidden',items.length>0);items.forEach(n=>{const x=c.stock[n],prev=p.stock[n]||{qty:0},d=document.createElement('div');d.className='bg-white p-3 rounded-xl flex justify-between';d.innerHTML=`<b>${n}</b><div class="text-right"><b>${x.qty} ${x.unit||''}</b><div class="text-xs text-stone-400">上期 ${prev.qty}</div></div>`;sl.appendChild(d);});const al=getEl('attn-stats-list');al.innerHTML='';let any=false;
             state.employees.forEach(emp=>{
                 const scheduledDates=[...new Set(
@@ -2152,7 +2400,9 @@
                 d.innerHTML=`<div class="flex items-center justify-between gap-3"><b>${emp.name}</b><span class="text-xs text-stone-400">排班 ${scheduledDates.length} 天</span></div><div class="grid grid-cols-2 gap-2 mt-2"><div class="bg-stone-50 rounded-lg p-2 text-center"><div class="text-[10px] text-stone-400">出勤率</div><b class="text-coffee-700">${attendanceRate}%</b><div class="text-[10px] text-stone-400">${attendedDates.length}/${scheduledDates.length} 天</div></div><div class="bg-stone-50 rounded-lg p-2 text-center"><div class="text-[10px] text-stone-400">準時率</div><b class="${punctualRate===null?'text-stone-400':punctualRate>=90?'text-green-700':'text-red-600'}">${punctualRate===null?'—':punctualRate+'%'}</b><div class="text-[10px] text-stone-400">${judged.length?`${punctualCount}/${judged.length} 次`:'尚無可判定紀錄'}</div></div></div>`;
                 al.appendChild(d);
             });
-            getEl('attn-stats-empty').classList.toggle('hidden',any);}
+            getEl('attn-stats-empty').classList.toggle('hidden',any);
+            if(state.reportView==='payroll')renderPayrollReport();
+        }
 
         window.migrateLegacyXinyiData = () => {
             if(!isAdmin())return;
