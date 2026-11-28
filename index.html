@@ -574,6 +574,11 @@
 
         <!-- 2. Report Tab --><!-- 2. Report Tab -->
         <div id="view-report" class="hidden fade-in space-y-4">
+            <div class="bg-[#F5EFEC] rounded-2xl p-4 border border-[#E8DAD6]">
+                <div class="text-[11px] tracking-[0.14em] font-bold text-[#957D82]">REPORT CENTER</div>
+                <div class="mt-1 text-xl font-bold text-[#655457]">營運報表</div>
+                <div class="mt-1 text-xs text-[#957D82]">人事成本已獨立放在下方「💰 人事成本」。</div>
+            </div>
             <div class="flex bg-stone-200 p-1 rounded-xl">
                 <button onclick="changeReportPeriod('month')" id="rp-month" class="flex-1 py-1.5 rounded-lg text-xs font-bold bg-white text-coffee-700 shadow-sm transition-all">月</button>
                 <button onclick="changeReportPeriod('quarter')" id="rp-quarter" class="flex-1 py-1.5 rounded-lg text-xs font-bold text-stone-500 transition-all">季</button>
@@ -581,12 +586,16 @@
                 <button onclick="changeReportPeriod('year')" id="rp-year" class="flex-1 py-1.5 rounded-lg text-xs font-bold text-stone-500 transition-all">年</button>
             </div>
             <div class="text-center text-xs text-stone-400 font-bold" id="report-date-range"></div>
-            <div class="flex border-b border-stone-200">
-                <button onclick="switchReportTab('chart')" id="subtab-chart" class="flex-1 py-2 text-xs sm:text-sm font-bold text-coffee-700 border-b-2 border-coffee-600 transition-all">收支趨勢</button>
-                <button onclick="switchReportTab('stock')" id="subtab-stock" class="flex-1 py-2 text-xs sm:text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">叫貨分析</button>
-                <button onclick="switchReportTab('attn')" id="subtab-attn" class="flex-1 py-2 text-xs sm:text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">出勤率</button>
-                <button onclick="switchReportTab('payroll')" id="subtab-payroll" class="flex-1 py-2 text-xs sm:text-sm font-bold text-stone-400 border-b-2 border-transparent transition-all">人事成本</button>
+            <div class="grid grid-cols-2 gap-2">
+                <button onclick="switchReportTab('chart')" id="subtab-chart" class="py-3 rounded-xl text-sm font-bold bg-white text-coffee-700 border border-coffee-300 shadow-sm transition-all">📈 收支趨勢</button>
+                <button onclick="switchReportTab('stock')" id="subtab-stock" class="py-3 rounded-xl text-sm font-bold bg-white text-stone-500 border border-stone-200 transition-all">📦 叫貨分析</button>
+                <button onclick="switchReportTab('attn')" id="subtab-attn" class="py-3 rounded-xl text-sm font-bold bg-white text-stone-500 border border-stone-200 transition-all">🕒 出勤率</button>
+                <button onclick="switchReportTab('payroll')" id="subtab-payroll" class="py-3 rounded-xl text-sm font-bold bg-[#F4E7E3] text-[#7B5D59] border border-[#D8BBB6] shadow-sm transition-all">💰 人事成本</button>
             </div>
+            <button onclick="switchReportTab('payroll')" class="w-full bg-[#7B5D59] text-white rounded-2xl px-4 py-3.5 flex items-center justify-between shadow-sm">
+                <span class="font-bold">查看每家店本月人事成本</span>
+                <span class="text-sm opacity-90">基本薪資＋雙薪＋獎金 →</span>
+            </button>
             
             <!-- Chart & Stock View -->
             <div id="report-chart" class="space-y-4">
@@ -2100,7 +2109,7 @@
         window.safeDeleteTx=id=>{if(isAdmin())Modal.show({type:'confirm',title:'刪除',message:'確定刪除此紀錄？',onConfirm:()=>deleteDoc(getDocRef('transactions',id))});};
         window.setType=t=>{state.type=t;const i=getEl('btn-in'),o=getEl('btn-out');getEl('income-options').classList.toggle('hidden',t!=='in');getEl('expense-options').classList.toggle('hidden',t==='in');i.className=t==='in'?'flex-1 py-2.5 rounded-lg text-sm font-bold bg-green-600 text-white shadow-sm':'flex-1 py-2.5 rounded-lg text-sm font-bold text-gray-400';o.className=t==='out'?'flex-1 py-2.5 rounded-lg text-sm font-bold bg-red-400 text-white shadow-sm':'flex-1 py-2.5 rounded-lg text-sm font-bold text-gray-400';};
         window.updateItemSelect=()=>{const cat=getEl('cat-select').value,is=getEl('item-select'),ci=getEl('custom-note'),ar=getEl('select-arrow'),sd=getEl('stock-details');is.innerHTML='';if(cat==='stock'){is.classList.remove('hidden');ar.classList.remove('hidden');ci.classList.add('hidden');sd.classList.remove('hidden');CONFIG.items.forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;is.appendChild(o);});}else{sd.classList.add('hidden');const fixed=['rent','mgmt'].includes(cat);is.classList.add('hidden');ar.classList.add('hidden');ci.classList.toggle('hidden',fixed);}};
-        window.switchReportTab=v=>{state.reportView=v;['chart','stock','attn','payroll'].forEach(k=>{getEl('report-'+k)?.classList.toggle('hidden',k!==v);const b=getEl('subtab-'+k);if(!b)return;b.classList.toggle('text-coffee-700',k===v);b.classList.toggle('border-coffee-600',k===v);b.classList.toggle('text-stone-400',k!==v);b.classList.toggle('border-transparent',k!==v);});if(v==='payroll')renderPayrollReport();};
+        window.switchReportTab=v=>{state.reportView=v;['chart','stock','attn','payroll'].forEach(k=>{getEl('report-'+k)?.classList.toggle('hidden',k!==v);const b=getEl('subtab-'+k);if(!b)return;const active=k===v;b.classList.toggle('ring-2',active);b.classList.toggle('ring-[#CFAEAA]',active);b.classList.toggle('shadow-md',active);b.classList.toggle('opacity-70',!active);b.classList.toggle('opacity-100',active);});if(v==='payroll')renderPayrollReport();};
         window.changeReportPeriod=p=>{state.reportPeriod=p;['month','quarter','half','year'].forEach(k=>{getEl('rp-'+k).className=k===p?'flex-1 py-1.5 rounded-lg text-xs font-bold bg-white text-coffee-700 shadow-sm transition-all':'flex-1 py-1.5 rounded-lg text-xs font-bold text-stone-500 transition-all';});renderReport();};
 
         function renderStaff(){
