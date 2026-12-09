@@ -511,7 +511,7 @@
     </style>
 </head>
 <body class="bg-[#f8f6f4] text-coffee-900 h-[100dvh] overflow-hidden flex flex-col">
-    <!-- BUILD: PAYROLL-16TO15-V3-20261125 -->
+    <!-- BUILD: PAYROLL-16TO15-V4-HARDLOCK-20261209 -->
 
     <!-- 管理端直接顯示主介面；Firebase 在背景完成匿名連線。 -->
 
@@ -703,14 +703,14 @@
                 <div>
                     <div class="flex items-center gap-2">
                         <div class="text-[11px] tracking-[0.12em] font-bold text-[#957D82]">PAYROLL CYCLE</div>
-                        <span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#E8D7D4] text-[#7B6065]">16–15 V3</span>
+                        <span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#E8D7D4] text-[#7B6065]">16–15 V4</span>
                     </div>
                     <div class="mt-1 font-bold text-[#655457]">薪資月份會跟上方月份選擇連動</div>
                     <div id="payroll-range" class="mt-1 text-sm text-[#7B6065] font-bold"></div>
                     <div id="payroll-payday" class="mt-0.5 text-xs text-[#957D82]"></div>
                 </div>
                 <div class="mt-2 text-[11px] text-[#957D82]">
-                    2026/11 為轉換月：選 11 月顯示 11/1～11/15；從 12 月起改為前月 16 日～本月 15 日。
+                    2026/11 為轉換月：選 11 月顯示 11/1～11/15；2026/12 起永久採前月 16 日～本月 15 日。本例：2027/1 = 2026/12/16～2027/1/15，1/16 發薪。
                 </div>
             </section>
 
@@ -1060,9 +1060,23 @@
             if(!year||!month)return'';
             return String(new Date(year,month,0).getDate()).padStart(2,'0');
         };
-        const getPayrollCycle = (payrollMonth=state.currentMonth) => {
-            // 2026/11 是改制轉換月：11/1～11/15 已由你自行結算。
-            if(payrollMonth==='2026-11'){
+        const normalizeMonthKey = monthKey => {
+            const [year,month]=String(monthKey||'').split('-').map(Number);
+            if(!year||!month||month<1||month>12)return'';
+            return `${year}-${String(month).padStart(2,'0')}`;
+        };
+        const getPayrollCycle = (inputMonth=state.currentMonth) => {
+            const payrollMonth=normalizeMonthKey(inputMonth);
+            if(!payrollMonth){
+                throw new Error('無效薪資月份：'+String(inputMonth||''));
+            }
+
+            const [year,month]=payrollMonth.split('-').map(Number);
+            const monthSerial=year*12+month;
+            const transitionSerial=2026*12+11;
+
+            // 2026/11 是唯一轉換月：11/1～11/15 已自行結算。
+            if(monthSerial===transitionSerial){
                 return{
                     payrollMonth,
                     start:'2026-11-01',
@@ -1072,8 +1086,8 @@
                 };
             }
 
-            // 2026/12 起固定改為：前月16日～本月15日，本月16日發薪。
-            if(payrollMonth>='2026-12'){
+            // 2026/12 起永久鎖定：前月16日～本月15日，本月16日發薪。
+            if(monthSerial>transitionSerial){
                 const prevMonth=addMonthKey(payrollMonth,-1);
                 return{
                     payrollMonth,
@@ -1084,7 +1098,7 @@
                 };
             }
 
-            // 改制前保留原本自然月顯示，避免舊月份資料消失。
+            // 只有 2026/10 以前的歷史資料才沿用舊制。
             const nextMonth=addMonthKey(payrollMonth,1);
             return{
                 payrollMonth,
@@ -1094,6 +1108,16 @@
                 label:'舊制整月'
             };
         };
+
+        // 防回歸檢查：未來月份不得再掉回自然月／10號發薪。
+        const PAYROLL_SANITY_2027_01=getPayrollCycle('2027-01');
+        if(
+            PAYROLL_SANITY_2027_01.start!=='2026-12-16'||
+            PAYROLL_SANITY_2027_01.end!=='2027-01-15'||
+            PAYROLL_SANITY_2027_01.payday!=='2027-01-16'
+        ){
+            throw new Error('薪資週期設定錯誤：2027/01 必須為 2026/12/16～2027/01/15，1/16 發薪');
+        }
         const payrollBonusForHours = hours => {
             const h=Number(hours)||0;
             return h>=160?2000:h>=120?1500:h>=80?1000:h>=40?500:0;
