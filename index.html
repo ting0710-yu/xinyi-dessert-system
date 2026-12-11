@@ -1048,6 +1048,7 @@
         const normalizeEmail = email => String(email||'').trim().toLowerCase();
         const NANXI_EXTRA_EMAILS = ['yguo6976@gmail.com','t10230816@gmail.com'];
         const PINZHEN_EMAIL = 'jennyhuang0403@gmail.com';
+        const YIXUAN_EMAIL = 'betty0525nice@gmail.com';
         const taipeiToday = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
         const addMonthKey = (monthKey, delta=1) => {
             const [year,month]=String(monthKey||'').split('-').map(Number);
@@ -1213,6 +1214,127 @@
                 }catch(err){
                     console.error('Nanxi extra account sync failed:',email,err);
                 }
+            }
+        }
+
+        async function ensureEmployeeEmailBinding(targetName, targetEmail) {
+            try{
+                const name=String(targetName||'').trim();
+                const email=normalizeEmail(targetEmail);
+                if(!name||!email)return false;
+
+                let employeeId='';
+                let matchedStoreId='';
+                let sourceData=null;
+                const matchedStoreIds=[];
+
+                // 先用姓名找到既有夥伴，保留她原本所有分店／職稱／跨店設定。
+                for(const storeId of Object.keys(STORE_CONFIG)){
+                    const snap=await getDocs(collection(db,'stores',storeId,'employees'));
+                    for(const employeeDoc of snap.docs){
+                        const data=employeeDoc.data();
+                        if(String(data.name||'').trim()===name){
+                            if(!employeeId){
+                                employeeId=employeeDoc.id;
+                                matchedStoreId=storeId;
+                                sourceData=data;
+                            }
+                            if(employeeDoc.id===employeeId)matchedStoreIds.push(storeId);
+                        }
+                    }
+                }
+
+                // 如果姓名資料找不到，但這個 email 已經有目錄，沿用目錄 employeeId。
+                const directoryRef=doc(db,'employeeDirectory',email);
+                const directorySnap=await getDoc(directoryRef);
+                const directoryData=directorySnap.exists()?directorySnap.data():null;
+                if(!employeeId&&directoryData?.employeeId){
+                    employeeId=directoryData.employeeId;
+                    for(const storeId of Object.keys(STORE_CONFIG)){
+                        const empSnap=await getDoc(doc(db,'stores',storeId,'employees',employeeId));
+                        if(empSnap.exists()){
+                            matchedStoreId=storeId;
+                            sourceData=empSnap.data();
+                            matchedStoreIds.push(storeId);
+                            break;
+                        }
+                    }
+                }
+
+                if(!employeeId||!sourceData){
+                    console.warn('Employee email binding: employee not found',name,email);
+                    return false;
+                }
+
+                const storeIds=validStoreIds([
+                    ...(Array.isArray(sourceData.storeIds)?sourceData.storeIds:[]),
+                    ...(Array.isArray(directoryData?.storeIds)?directoryData.storeIds:[]),
+                    ...matchedStoreIds,
+                    sourceData.primaryStoreId,
+                    sourceData.storeId,
+                    directoryData?.primaryStoreId,
+                    directoryData?.storeId,
+                    matchedStoreId
+                ]);
+                const primaryStoreId=
+                    directoryData?.primaryStoreId||
+                    sourceData.primaryStoreId||
+                    directoryData?.storeId||
+                    sourceData.storeId||
+                    matchedStoreId||
+                    storeIds[0]||
+                    'xinyi';
+
+                const targetStoreIds=storeIds.length?storeIds:[primaryStoreId];
+                const role=sourceData.role||directoryData?.jobRole||'糖事人';
+                const crossStoreSupport=Boolean(
+                    sourceData.crossStoreSupport||
+                    directoryData?.crossStoreSupport||
+                    targetStoreIds.length>1
+                );
+
+                const base={
+                    ...sourceData,
+                    name,
+                    email,
+                    primaryStoreId,
+                    storeIds:targetStoreIds,
+                    crossStoreSupport,
+                    updatedAt:Date.now()
+                };
+                delete base.id;
+
+                for(const storeId of targetStoreIds){
+                    await setDoc(
+                        doc(db,'stores',storeId,'employees',employeeId),
+                        {...base,storeId},
+                        {merge:true}
+                    );
+                }
+
+                await setDoc(
+                    directoryRef,
+                    {
+                        employeeId,
+                        name,
+                        email,
+                        primaryStoreId,
+                        storeId:primaryStoreId,
+                        storeIds:targetStoreIds,
+                        jobRole:role,
+                        role:'employee',
+                        crossStoreSupport,
+                        active:true,
+                        updatedAt:Date.now()
+                    },
+                    {merge:true}
+                );
+
+                console.info('Employee email binding complete',name,email,targetStoreIds);
+                return true;
+            }catch(err){
+                console.error('Employee email binding failed:',targetName,targetEmail,err);
+                return false;
             }
         }
 
@@ -1450,6 +1572,7 @@
             if(isAdmin()){
                 await ensureNanxiExtraAccounts();
                 await ensureNamedNanxiCrossStore('品臻',PINZHEN_EMAIL);
+                await ensureEmployeeEmailBinding('亦璇',YIXUAN_EMAIL);
             }
             populateStoreSelectors();
             applyRoleUI();
