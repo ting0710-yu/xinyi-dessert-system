@@ -1338,6 +1338,63 @@
             }
         }
 
+        async function normalizeEmployeeDisplayName(targetName, targetEmail) {
+            try{
+                const name=String(targetName||'').trim();
+                const email=normalizeEmail(targetEmail);
+                if(!name||!email)return false;
+
+                const directoryRef=doc(db,'employeeDirectory',email);
+                const directorySnap=await getDoc(directoryRef);
+                const directoryData=directorySnap.exists()?directorySnap.data():null;
+                const employeeId=directoryData?.employeeId||'';
+
+                if(!employeeId){
+                    console.warn('Display name sync: employeeId not found',name,email);
+                    return false;
+                }
+
+                let updated=0;
+                for(const storeId of Object.keys(STORE_CONFIG)){
+                    // 夥伴主檔
+                    const employeeRef=doc(db,'stores',storeId,'employees',employeeId);
+                    const employeeSnap=await getDoc(employeeRef);
+                    if(employeeSnap.exists()){
+                        const data=employeeSnap.data();
+                        if(data.name!==name||normalizeEmail(data.email||'')!==email){
+                            await setDoc(employeeRef,{name,email,updatedAt:Date.now()},{merge:true});
+                            updated++;
+                        }
+                    }
+
+                    // 既有排班／請假／出勤：只依 employeeId 或同一 email 精準修改，不用姓名模糊比對。
+                    for(const colName of ['shifts','leaves','attendance']){
+                        const snap=await getDocs(collection(db,'stores',storeId,colName));
+                        for(const recordDoc of snap.docs){
+                            const data=recordDoc.data();
+                            const sameId=data.employeeId===employeeId;
+                            const sameEmail=email&&normalizeEmail(data.email||'')===email;
+                            if((sameId||sameEmail)&&String(data.name||'').trim()!==name){
+                                await setDoc(
+                                    doc(db,'stores',storeId,colName,recordDoc.id),
+                                    {name,email:data.email||email,updatedAt:Date.now()},
+                                    {merge:true}
+                                );
+                                updated++;
+                            }
+                        }
+                    }
+                }
+
+                await setDoc(directoryRef,{name,email,updatedAt:Date.now()},{merge:true});
+                console.info('Display name sync complete',name,email,updated);
+                return true;
+            }catch(err){
+                console.error('Display name sync failed:',targetName,targetEmail,err);
+                return false;
+            }
+        }
+
         async function ensureNamedNanxiCrossStore(targetName='品臻', targetEmail=PINZHEN_EMAIL) {
             try{
                 const email=normalizeEmail(targetEmail);
@@ -1573,6 +1630,7 @@
                 await ensureNanxiExtraAccounts();
                 await ensureNamedNanxiCrossStore('品臻',PINZHEN_EMAIL);
                 await ensureEmployeeEmailBinding('亦璇',YIXUAN_EMAIL);
+                await normalizeEmployeeDisplayName('亦璇',YIXUAN_EMAIL);
             }
             populateStoreSelectors();
             applyRoleUI();
