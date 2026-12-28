@@ -666,7 +666,7 @@
                 <div class="flex justify-between items-center mb-4">
                     <h3 id="schedule-title" class="font-bold text-coffee-800">本月班表</h3>
                     <div id="schedule-admin-actions" class="admin-only flex gap-2">
-                        <button onclick="addLeave()" class="text-xs bg-red-100 text-red-600 px-3 py-1.5 rounded-lg font-bold active:bg-red-200">登記請假</button>
+                        <button onclick="addLeave()" class="text-xs bg-red-100 text-red-600 px-3 py-1.5 rounded-lg font-bold active:bg-red-200">登記不可排班</button>
                         <button onclick="autoSchedule()" class="text-xs bg-coffee-600 text-white px-3 py-1.5 rounded-lg font-bold shadow-sm active:bg-coffee-800">一鍵排班</button>
                         <button onclick="clearSchedule()" class="text-xs bg-white text-red-500 border border-red-200 px-3 py-1.5 rounded-lg font-bold active:bg-red-50">清空</button>
                     </div>
@@ -687,9 +687,9 @@
                 </div>
             </div>
             <div class="bg-white p-4 rounded-2xl shadow-sm border border-stone-100">
-                <h4 class="font-bold text-sm text-coffee-700 mb-3">請假紀錄</h4>
+                <h4 class="font-bold text-sm text-coffee-700 mb-3">不可排班紀錄</h4>
                 <div id="leave-list" class="space-y-2"></div>
-                <div id="leave-empty" class="text-xs text-center text-stone-400 py-4">無請假紀錄</div>
+                <div id="leave-empty" class="text-xs text-center text-stone-400 py-4">無不可排班紀錄</div>
             </div>
         </div>
 
@@ -826,11 +826,11 @@
     <!-- Leave Modal -->
     <div id="leave-modal" class="fixed inset-0 bg-stone-900/50 z-50 hidden flex items-center justify-center p-4 backdrop-blur-[2px]">
         <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col max-h-[90vh]">
-            <div class="p-5 border-b border-stone-100"><h3 class="font-bold text-coffee-800 text-lg">登記請假</h3></div>
+            <div class="p-5 border-b border-stone-100"><h3 class="font-bold text-coffee-800 text-lg">登記不可排班</h3></div>
             <div class="p-5 space-y-4 overflow-y-auto">
                 <div><label class="text-xs text-stone-500 font-bold uppercase">員工</label><select id="lv-emp" class="w-full border border-stone-200 rounded-lg p-2.5 mt-1 bg-stone-50"></select></div>
                 <div>
-                    <label class="text-xs text-stone-500 font-bold uppercase mb-1 block">請假模式</label>
+                    <label class="text-xs text-stone-500 font-bold uppercase mb-1 block">不可排班模式</label>
                     <div class="flex bg-stone-100 p-1 rounded-lg">
                         <button onclick="switchLeaveMode('single')" id="lm-single" class="flex-1 py-1.5 rounded text-xs font-bold bg-white shadow-sm">單日</button>
                         <button onclick="switchLeaveMode('range')" id="lm-range" class="flex-1 py-1.5 rounded text-xs font-bold text-stone-400">連續</button>
@@ -858,7 +858,7 @@
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-4">
-                    <div><label class="text-xs text-stone-500 font-bold uppercase">假別</label><select id="lv-type" class="w-full border border-stone-200 rounded-lg p-2.5 mt-1 bg-stone-50"><option value="事假">事假</option><option value="病假">病假</option><option value="排休">排休</option></select></div>
+                    <div class="text-xs text-stone-500">此紀錄只代表無法安排班次，不扣除既有班次。</div>
                     <div><label class="text-xs text-stone-500 font-bold uppercase">班次</label><select id="lv-period" class="w-full border border-stone-200 rounded-lg p-2.5 mt-1 bg-stone-50"></select></div>
                 </div>
             </div>
@@ -879,7 +879,7 @@
             <div class="p-4 flex-1 overflow-y-auto space-y-4">
                 <div id="day-coverage-summary" class="hidden rounded-2xl p-3 text-xs leading-relaxed"></div>
                 <div><h4 class="text-xs font-bold text-stone-400 uppercase mb-2">當日班表</h4><div id="day-shift-list" class="space-y-2"></div></div>
-                <div><h4 class="text-xs font-bold text-stone-400 uppercase mb-2">當日請假</h4><div id="day-leave-list" class="space-y-2 text-sm text-stone-500"></div></div>
+                <div><h4 class="text-xs font-bold text-stone-400 uppercase mb-2">當日不可排班</h4><div id="day-leave-list" class="space-y-2 text-sm text-stone-500"></div></div>
             </div>
             <div class="p-4 bg-stone-50 border-t border-stone-100 admin-only quick-schedule-panel">
                 <div class="mb-3">
@@ -1367,7 +1367,7 @@
                         }
                     }
 
-                    // 既有排班／請假／出勤：只依 employeeId 或同一 email 精準修改，不用姓名模糊比對。
+                    // 既有排班／不可排班／出勤：只依 employeeId 或同一 email 精準修改，不用姓名模糊比對。
                     for(const colName of ['shifts','leaves','attendance']){
                         const snap=await getDocs(collection(db,'stores',storeId,colName));
                         for(const recordDoc of snap.docs){
@@ -1739,7 +1739,7 @@
             const period=getEl('lv-period');
             if(period){
                 period.innerHTML='<option value="all">全天</option>';
-                currentStore().shifts.forEach(s=>{const o=document.createElement('option');o.value=s.name;o.textContent=s.name;period.appendChild(o);});
+                currentStore().shifts.filter(s=>!s.flexible&&s.startTime&&s.endTime).forEach(s=>{const o=document.createElement('option');o.value=s.name;o.textContent=s.name;period.appendChild(o);});
             }
             renderQuickScheduleControls();
         }
@@ -1945,6 +1945,25 @@
         window.openReminderDate=date=>{switchMainTab('schedule');setTimeout(()=>openDayModal(date),0);};
         const overlaps=(a,b)=>{const as=timeToMinutes(getShiftMeta(a).startTime),ae=timeToMinutes(getShiftMeta(a).endTime),bs=timeToMinutes(getShiftMeta(b).startTime),be=timeToMinutes(getShiftMeta(b).endTime);return [as,ae,bs,be].every(v=>v!==null)&&as<be&&ae>bs;};
 
+        const unavailableMatches=(l,emp)=>Boolean((l.employeeId&&l.employeeId===emp.id)||(normalizeEmail(l.email)&&normalizeEmail(l.email)===normalizeEmail(emp.email))||(!l.employeeId&&!l.email&&l.name===emp.name));
+        const unavailableOverlaps=(l,candidate,storeId=state.storeId)=>{
+            if(!l.period||l.period==='all')return true;
+            const def=STORE_CONFIG[l.storeId||storeId]?.shifts.find(x=>x.name===l.period);
+            const start=l.startTime||def?.startTime,end=l.endTime||def?.endTime;
+            const cdef=STORE_CONFIG[storeId]?.shifts.find(x=>x.name===candidate.shift);
+            const a=timeToMinutes(start),b=timeToMinutes(end),c=timeToMinutes(candidate.startTime||cdef?.startTime),d=timeToMinutes(candidate.endTime||cdef?.endTime);
+            if([a,b,c,d].some(x=>x===null||!Number.isFinite(x)))return true;
+            return a<d&&b>c;
+        };
+        async function loadUnavailable(){
+            const ids=Object.keys(STORE_CONFIG);
+            const result=await Promise.all(ids.map(async storeId=>{
+                const snap=await getDocs(getCollection('leaves',storeId));
+                return snap.docs.map(d=>({...d.data(),id:d.id,storeId}));
+            }));
+            return result.flat();
+        }
+
         window.simulateCheckIn = async () => {
             if(!isAdmin())return;
             if(!state.employees.length)return Modal.show({type:'alert',message:'目前分店無夥伴資料'});
@@ -2149,7 +2168,7 @@
         window.saveLeave = async () => {
             if(!isAdmin())return;
             const emp=state.employees.find(e=>e.id===getEl('lv-emp').value);if(!emp)return;
-            const type=getEl('lv-type').value,period=getEl('lv-period').value,dates=[];
+            const type='不可排班',period=getEl('lv-period').value,dates=[];
 
             if(state.leaveMode==='single'){
                 const d=getEl('lv-date').value;
@@ -2177,30 +2196,42 @@
 
             for(const date of dates){
                 const duplicate=state.leaves.find(l=>matchesEmployee(l,emp)&&l.date===date&&(l.period==='all'||period==='all'||l.period===period));
-                if(duplicate)return Modal.show({type:'alert',message:`${date} 已有重複請假紀錄。`});
+                if(duplicate)return Modal.show({type:'alert',message:`${date} 已有重複不可排班紀錄。`});
             }
 
-            for(const date of dates){
-                await addDoc(getCollection('leaves'),{employeeId:emp.id,name:emp.name,date,type,period,createdAt:Date.now()});
-            }
-            getEl('leave-modal').classList.add('hidden');
+            const storeId=state.storeId;
+            const def=STORE_CONFIG[storeId].shifts.find(x=>x.name===period);
+            const record={employeeId:emp.id,email:emp.email||'',name:emp.name,type,period,storeId,startTime:def?.startTime||'',endTime:def?.endTime||''};
+            const conflicts=[];
+            try{
+                const all=await Promise.all(Object.keys(STORE_CONFIG).map(async id=>({id,snap:await getDocs(getCollection('shifts',id))})));
+                for(const {id,snap} of all)for(const d of snap.docs){const sh=d.data();if(dates.includes(sh.date)&&unavailableMatches(sh,emp)&&unavailableOverlaps(record,sh,id))conflicts.push(sh.date+' '+STORE_CONFIG[id].name);}
+            }catch(err){return Modal.show({type:'alert',message:'無法確認既有班次，未儲存。'});}
+            const save=async()=>{
+                for(const date of dates)await addDoc(getCollection('leaves',storeId),{...record,date,createdAt:Date.now()});
+                getEl('leave-modal').classList.add('hidden');
+            };
+            if(conflicts.length)return Modal.show({type:'confirm',title:'已有排班衝突',message:conflicts.join('、')+'。仍登記不可排班？既有班次不會被刪除。',onConfirm:save});
+            await save();
         };
-        window.deleteLeave=id=>{if(isAdmin())Modal.show({type:'confirm',message:'取消這筆請假？',onConfirm:()=>deleteDoc(getDocRef('leaves',id))});};
+        window.deleteLeave=id=>{if(isAdmin())Modal.show({type:'confirm',message:'取消這筆不可排班？',onConfirm:()=>deleteDoc(getDocRef('leaves',id))});};
 
         window.autoSchedule = () => {
             if(!isAdmin())return;
             if(!state.employees.length)return Modal.show({type:'alert',message:'目前分店無夥伴可排班'});
             Modal.show({type:'confirm',message:`確定為 ${currentStore().name} ${state.currentMonth} 重新排班？\n舊班表會先清除；彈性／備用班型不會自動建立。`,onConfirm:async()=>{
+                let unavailable;
+                try{unavailable=await loadUnavailable();}catch(err){return Modal.show({type:'alert',message:'不可排班資料讀取失敗，未重新排班。'});}
+                const externalShifts=await loadExternalMonthShifts();
                 for(const s of state.shifts.filter(s=>s.date.startsWith(state.currentMonth)))await deleteDoc(getDocRef('shifts',s.id));
                 const [year,month]=state.currentMonth.split('-').map(Number),days=new Date(year,month,0).getDate();let count=0;
-                const externalShifts=await loadExternalMonthShifts();
                 for(let d=1;d<=days;d++){
                     const date=`${state.currentMonth}-${String(d).padStart(2,'0')}`,daily=[];
                     if(!isStoreOpenDate(date))continue;
                     const defs=getShiftDefsForDate(date).filter(s=>!s.flexible&&s.count>0);
                     for(const def of defs){for(let slot=0;slot<def.count;slot++){
                         const candidates=state.employees.filter(emp=>{
-                            const leave=state.leaves.find(l=>matchesEmployee(l,emp)&&l.date===date&&(l.period==='all'||l.period===def.name));if(leave)return false;
+                            const leave=unavailable.find(l=>unavailableMatches(l,emp)&&l.date===date&&unavailableOverlaps(l,{shift:def.name,...def}));if(leave)return false;
                             const proposed={shift:def.name,...def};if(daily.filter(s=>s.employeeId===emp.id).some(s=>overlaps(s,proposed)))return false;
                             const external=externalShifts.get(emp.id)||externalShifts.get(normalizeEmail(emp.email))||[];
                             if(external.some(s=>s.date===date&&overlaps(s,proposed)))return false;
@@ -2246,7 +2277,7 @@
             const sList=getEl('day-shift-list');sList.innerHTML='';const shifts=state.shifts.filter(s=>s.date===date).sort((a,b)=>(timeToMinutes(getShiftMeta(a).startTime)||0)-(timeToMinutes(getShiftMeta(b).startTime)||0));
             if(!shifts.length)sList.innerHTML='<div class="text-xs text-stone-400 italic">本日無排班</div>';
             shifts.forEach(s=>{const emp=state.employees.find(e=>matchesEmployee(s,e))||{color:'#a67c52'};const d=document.createElement('div');d.className='flex justify-between items-center bg-stone-50 p-2 rounded-lg border border-stone-100 text-sm';const meta=getShiftMeta(s);d.innerHTML=`<div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><span class="w-2 h-2 rounded-full" style="background:${emp.color}"></span><span class="font-bold" style="color:${emp.color}">${s.name}</span><span class="text-xs text-stone-400">${meta.location?`${meta.location}｜`:''}${s.shift}</span></div><div class="text-xs text-stone-500 ml-4 mt-1 font-bold tabular-nums">${shiftTimeText(s)}｜計薪 ${meta.paidHours}h</div></div><button onclick="deleteShift('${s.id}')" class="text-red-400 text-xs font-bold px-2 py-1 bg-red-50 rounded">刪除</button>`;sList.appendChild(d);});
-            const lList=getEl('day-leave-list');lList.innerHTML='';const leaves=state.leaves.filter(l=>l.date===date);if(!leaves.length)lList.textContent='無';leaves.forEach(l=>{const d=document.createElement('div');d.className='bg-stone-50 p-2 rounded text-xs';d.textContent=`${l.name}（${l.type}－${l.period==='all'?'全天':l.period}）`;lList.appendChild(d);});
+            const lList=getEl('day-leave-list');lList.innerHTML='';const leaves=state.leaves.filter(l=>l.date===date);if(!leaves.length)lList.textContent='無';leaves.forEach(l=>{const d=document.createElement('div');d.className='bg-stone-50 p-2 rounded text-xs';d.textContent=`${l.name}（不可排班－${l.period==='all'?'全天':l.period}）`;lList.appendChild(d);});
             if(!state.quickEmployeeId&&state.employees.length)state.quickEmployeeId=state.employees[0].id;
             state.quickShiftName=null;
             getEl('flex-time-fields')?.classList.add('hidden');
@@ -2262,9 +2293,11 @@
             const paidHours=override.paidHours??def.paidHours??calcPaidHours(startTime,endTime,breakStart,breakEnd);
 
             if(!startTime||!endTime)return false;
-            const leave=state.leaves.find(l=>matchesEmployee(l,emp)&&l.date===state.selectedDate&&(l.period==='all'||l.period===def.name));
+            let unavailable;
+            try{unavailable=await loadUnavailable();}catch(err){Modal.show({type:'alert',message:'不可排班資料讀取失敗，未新增班次。'});return false;}
+            const leave=unavailable.find(l=>unavailableMatches(l,emp)&&l.date===state.selectedDate&&unavailableOverlaps(l,{shift:def.name,startTime,endTime}));
             if(leave){
-                Modal.show({type:'alert',message:`${emp.name} 當天已有「${leave.period==='all'?'全天':leave.period}」請假。`});
+                Modal.show({type:'alert',message:`${emp.name} 當天已有「${leave.period==='all'?'全天':leave.period}」不可排班紀錄。`});
                 return false;
             }
 
@@ -2400,12 +2433,13 @@
                 daily.forEach(s=>{
                     const e=state.employees.find(x=>matchesEmployee(s,x))||{color:'#57534e'},meta=getShiftMeta(s),row=document.createElement('div');
                     row.className='shift-row';row.title=`${s.shift}｜${shiftTimeText(s)}`;
+                    if(state.leaves.some(l=>unavailableMatches(l,{...s,id:s.employeeId})&&l.date===date&&unavailableOverlaps(l,s))){row.classList.add('bg-red-100');row.title+='｜不可排班衝突';}
                     row.innerHTML=`<span class="shift-label">${meta.code}:</span><span class="emp-name" style="color:${e.color}">${s.name}</span><span class="shift-visible-time">${shiftTimeText(s)}</span>`;
                     cell.appendChild(row);
                 });
                 state.leaves.filter(l=>l.date===date).forEach(l=>{
                     const row=document.createElement('div');row.className='shift-row';
-                    row.innerHTML=`<span class="shift-label text-stone-400">假:</span><span class="text-stone-400 text-[10px]">${l.name}｜${l.period==='all'?'全天':l.period}</span>`;
+                    row.innerHTML=`<span class="shift-label text-red-500">不可:</span><span class="text-stone-400 text-[10px]">${l.name}｜${l.period==='all'?'全天':l.period}</span>`;
                     cell.appendChild(row);
                 });
                 cal.appendChild(cell);
@@ -2413,7 +2447,7 @@
             const ll=getEl('leave-list');if(ll){
                 ll.innerHTML='';const leaves=state.leaves.filter(l=>l.date.startsWith(state.currentMonth)).sort((a,b)=>a.date.localeCompare(b.date));
                 getEl('leave-empty').classList.toggle('hidden',leaves.length>0);
-                leaves.forEach(l=>{const d=document.createElement('div');d.className='flex justify-between text-sm bg-stone-50 p-2 rounded-lg';d.innerHTML=`<span><span class="font-mono text-coffee-600 mr-2">${l.date.slice(5)}</span>${l.name}（${l.type}-${l.period==='all'?'全天':l.period}）</span><button onclick="deleteLeave('${l.id}')" class="admin-only text-stone-300">✕</button>`;ll.appendChild(d);});
+                leaves.forEach(l=>{const d=document.createElement('div');d.className='flex justify-between text-sm bg-stone-50 p-2 rounded-lg';d.innerHTML=`<span><span class="font-mono text-coffee-600 mr-2">${l.date.slice(5)}</span>${l.name}（不可排班－${l.period==='all'?'全天':l.period}）</span><button onclick="deleteLeave('${l.id}')" class="admin-only text-stone-300">✕</button>`;ll.appendChild(d);});
             }
             applyRoleUI();
         }
