@@ -1629,8 +1629,8 @@
             if(isAdmin()){
                 await ensureNanxiExtraAccounts();
                 await ensureNamedNanxiCrossStore('品臻',PINZHEN_EMAIL);
-                await ensureEmployeeEmailBinding('亦璇',YIXUAN_EMAIL);
-                await normalizeEmployeeDisplayName('亦璇',YIXUAN_EMAIL);
+                // 以既有 Google 帳號及 employeeId 更名，不重新綁定或啟用帳號。
+                await normalizeEmployeeDisplayName('亦琁',YIXUAN_EMAIL);
             }
             populateStoreSelectors();
             applyRoleUI();
