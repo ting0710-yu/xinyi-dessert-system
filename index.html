@@ -1046,7 +1046,7 @@
         const setText = (id,val) => { const el=getEl(id); if(el) el.textContent=val; };
         const formatMoney = n => new Intl.NumberFormat('zh-TW',{style:'currency',currency:'TWD',maximumFractionDigits:0}).format(Number(n)||0);
         const normalizeEmail = email => String(email||'').trim().toLowerCase();
-        const NANXI_EXTRA_EMAILS = ['yguo6976@gmail.com','t10230816@gmail.com'];
+        const NANXI_EXTRA_EMAILS = ['yguo6976@gmail.com','t10230816@gmail.com','yun101838@gmail.com'];
         const PINZHEN_EMAIL = 'jennyhuang0403@gmail.com';
         const YIXUAN_EMAIL = 'betty0525nice@gmail.com';
         const taipeiToday = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
