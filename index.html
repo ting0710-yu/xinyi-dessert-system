@@ -531,6 +531,7 @@
             </div>
         </div>
     </header>
+    <div id="data-range-status" class="hidden shrink-0 text-center text-xs py-2 text-coffee-700" role="status"></div>
 
     <main class="flex-1 overflow-y-auto overflow-x-hidden p-2 pb-40 hide-scrollbar relative">
         
@@ -922,7 +923,7 @@
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import {
             getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot,
-            setDoc, getDoc, getDocs, runTransaction
+            setDoc, getDoc, getDocs, runTransaction, query, where
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         const firebaseConfig = {
@@ -1036,9 +1037,9 @@
         };
 
         let state = {
-            user:null, accessRole:'admin', employeeProfile:null, storeId:'xinyi', accessibleStoreIds:['xinyi','ntu','nanxi'], unsubs:[],
+            user:null, accessRole:'admin', employeeProfile:null, storeId:'xinyi', accessibleStoreIds:['xinyi','ntu','nanxi'], subscriptions:new Map(), readyCols:new Set(), errorCols:new Set(),
             transactions:[], employees:[], leaves:[], shifts:[], attendance:[], notices:[],
-            currentMonth:new Date().toISOString().slice(0,7), type:'out', view:'home', reportView:'chart', reportPeriod:'month',
+            currentMonth:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}).slice(0,7), type:'out', view:'home', reportView:'chart', reportPeriod:'month',
             selectedDate:null, leaveMode:'single', listTab:'tx', quickEmployeeId:null, quickShiftName:null
         };
 
@@ -1170,6 +1171,19 @@
         const currentStore = () => STORE_CONFIG[state.storeId] || STORE_CONFIG.xinyi;
         const getCollection = (colName, storeId=state.storeId) => collection(db,'stores',storeId,colName);
         const getDocRef = (colName,id,storeId=state.storeId) => doc(db,'stores',storeId,colName,id);
+        const dateRangeQuery = (col,storeId,start,end) => query(getCollection(col,storeId),where('date','>=',start),where('date','<',end));
+        const exactDateQuery = (col,storeId,date) => query(getCollection(col,storeId),where('date','==',date));
+        const monthBounds = month => ({start:month+'-01',end:addMonthKey(month,1)+'-01'});
+        const nextDay = date => {const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);};
+        const scheduleBounds = month => {
+            const cal=monthBounds(month),cycle=getPayrollCycle(month);
+            return {start:cycle.start<cal.start?cycle.start:cal.start,end:nextDay(cycle.end)>cal.end?nextDay(cycle.end):cal.end};
+        };
+        const transactionBounds = (month, period) => {
+            const range=getRange(period,month);
+            const start=[range.start,range.pStart].sort()[0],end=[range.end,range.pEnd].sort().pop();
+            return {start:start+'-01',end:addMonthKey(end,1)+'-01'};
+        };
         const matchesEmployee = (record, emp) => record.employeeId ? record.employeeId===emp.id : record.name===emp.name;
 
         async function ensureNanxiExtraAccounts() {
@@ -1354,6 +1368,8 @@
                     return false;
                 }
 
+                const syncKey='xuxu:display-name-sync-v2:'+employeeId+':'+name+':'+email;
+                try{if(directoryData.name===name&&sessionStorage.getItem(syncKey)==='done')return true;}catch(_){}
                 let updated=0;
                 for(const storeId of Object.keys(STORE_CONFIG)){
                     // 夥伴主檔
@@ -1369,8 +1385,14 @@
 
                     // 既有排班／不可排班／出勤：只依 employeeId 或同一 email 精準修改，不用姓名模糊比對。
                     for(const colName of ['shifts','leaves','attendance']){
-                        const snap=await getDocs(collection(db,'stores',storeId,colName));
-                        for(const recordDoc of snap.docs){
+                        // Only records belonging to this exact account, not every historical document.
+                        const ref=collection(db,'stores',storeId,colName);
+                        const snapshots=await Promise.all([
+                            getDocs(query(ref,where('employeeId','==',employeeId))),
+                            getDocs(query(ref,where('email','==',email)))
+                        ]);
+                        const matchedDocs=[...new Map(snapshots.flatMap(snap=>snap.docs).map(d=>[d.id,d])).values()];
+                        for(const recordDoc of matchedDocs){
                             const data=recordDoc.data();
                             const sameId=data.employeeId===employeeId;
                             const sameEmail=email&&normalizeEmail(data.email||'')===email;
@@ -1386,7 +1408,8 @@
                     }
                 }
 
-                await setDoc(directoryRef,{name,email,updatedAt:Date.now()},{merge:true});
+                if(directoryData.name!==name||normalizeEmail(directoryData.email||'')!==email) await setDoc(directoryRef,{name,email,updatedAt:Date.now()},{merge:true});
+                try{sessionStorage.setItem(syncKey,'done');}catch(_){}
                 console.info('Display name sync complete',name,email,updated);
                 return true;
             }catch(err){
@@ -1675,36 +1698,79 @@
             await changeStoreInternal(storeId);
         };
 
+        function subscribeColumn(col, key, ref){
+            const combined=state.storeId+'|'+key;
+            const previous=state.subscriptions.get(col);
+            if(previous?.key===combined)return;
+            if(previous)previous.unsubscribe();
+            state[col]=[];state.readyCols.delete(col);state.errorCols.delete(col);
+            const sub={key:combined,unsubscribe:()=>{}};
+            state.subscriptions.set(col,sub);
+            sub.unsubscribe=onSnapshot(ref,snap=>{
+                if(state.subscriptions.get(col)!==sub)return;
+                const data=[];snap.forEach(d=>data.push({id:d.id,...d.data()}));
+                if(['transactions','attendance','notices'].includes(col))data.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+                state[col]=data;state.readyCols.add(col);state.errorCols.delete(col);
+                rerenderCurrentView(col);
+                if((col==='shifts'||col==='leaves'||col==='employees')&&!getEl('day-modal').classList.contains('hidden')&&state.selectedDate&&isAdmin()&&scheduleIsReady())openDayModal(state.selectedDate);
+                checkLoad();
+            },err=>{
+                if(state.subscriptions.get(col)!==sub)return;
+                state.readyCols.delete(col);state.errorCols.add(col);
+                console.error('bounded admin read:',col,err);
+                rerenderCurrentView(col);
+            });
+        }
+        function refreshDateSubscriptions(){
+            if(!state.user)return;
+            const m=state.currentMonth,cal=monthBounds(m),sched=scheduleBounds(m);
+            const bind=(col,r)=>subscribeColumn(col,col+'|'+r.start+'|'+r.end,dateRangeQuery(col,state.storeId,r.start,r.end));
+            bind('shifts',sched);
+            bind('leaves',cal);
+            if(isAdmin()){
+                bind('attendance',cal);
+                const comparative=state.view==='report'&&['chart','stock'].includes(state.reportView)?state.reportPeriod:'month';
+                bind('transactions',transactionBounds(m,comparative));
+            }
+        }
+        const scheduleIsReady = () => state.readyCols.has('shifts')&&state.readyCols.has('leaves')&&(!isAdmin()||state.readyCols.has('employees'));
         async function changeStoreInternal(storeId) {
             const allowed=isAdmin()?Object.keys(STORE_CONFIG):state.accessibleStoreIds;
             if(!STORE_CONFIG[storeId]||!allowed.includes(storeId)) storeId=allowed[0]||'xinyi';
-            state.unsubs.forEach(fn=>fn()); state.unsubs=[];
+            state.subscriptions.forEach(x=>x.unsubscribe());state.subscriptions.clear();
+            state.readyCols.clear();state.errorCols.clear();
             state.storeId=storeId;
+            state.selectedDate=null;getEl('day-modal')?.classList.add('hidden');
             ['transactions','employees','leaves','shifts','attendance','notices'].forEach(k=>state[k]=[]);
             getEl('store-select').value=storeId;
             setText('store-badge',currentStore().name);
             setText('app-title',`${currentStore().name}｜煦煦木白`);
             setText('schedule-title',`${currentStore().name}本月班表`);
-            renderShiftLegend(); populateShiftOptions();
-            const cols=isAdmin()?['transactions','employees','leaves','shifts','attendance','notices']:['shifts','leaves','notices'];
-            cols.forEach(col=>{
-                const unsub=onSnapshot(getCollection(col),snap=>{
-                    const data=[]; snap.forEach(d=>data.push({id:d.id,...d.data()}));
-                    if(['transactions','attendance','notices'].includes(col)) data.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-                    state[col]=data;
-                    rerenderCurrentView();
-                    if(!getEl('day-modal').classList.contains('hidden') && state.selectedDate && isAdmin()) openDayModal(state.selectedDate);
-                    checkLoad();
-                },err=>Modal.show({type:'alert',title:'資料讀取失敗',message:err.message}));
-                state.unsubs.push(unsub);
-            });
+            renderShiftLegend();populateShiftOptions();
+            if(isAdmin())subscribeColumn('employees','employees',getCollection('employees'));
+            subscribeColumn('notices','notices',getCollection('notices'));
+            refreshDateSubscriptions();rerenderCurrentView();
         }
 
-        function rerenderCurrentView() {
-            if(state.view==='report') renderReport();
-            else if(state.view==='staff') renderStaff();
-            else if(state.view==='schedule') renderSchedule();
-            else if(state.view==='home'){renderReminderHome();}
+        function rerenderCurrentView(changedCol) {
+            const required=state.view==='schedule'?(isAdmin()?['shifts','leaves','employees']:['shifts','leaves']):
+                state.view==='staff'?['employees','shifts']:
+                state.view==='home'?['shifts']:
+                state.view==='list'?['transactions','attendance']:
+                state.view==='report'?['transactions','attendance','employees','shifts']:[];
+            const ready=required.every(col=>state.readyCols.has(col));
+            const failed=required.some(col=>state.errorCols.has(col));
+            const status=getEl('data-range-status'),view=getEl('view-'+state.view);
+            if(status){status.classList.toggle('hidden',ready);status.textContent=failed?'資料讀取失敗，請重新整理後再試。':'正在載入所選月份的資料…';}
+            if(view){view.style.visibility=ready?'visible':'hidden';view.inert=!ready;}
+            if(!ready)return;
+            if(state.view==='report'){
+                renderReport();
+                if(state.reportView==='payroll')queuePayrollReport(!changedCol||['shifts','employees'].includes(changedCol));
+            }
+            else if(state.view==='staff')renderStaff();
+            else if(state.view==='schedule')renderSchedule();
+            else if(state.view==='home')renderReminderHome();
             else if(state.view==='list'){render();renderList();}
         }
 
@@ -1955,10 +2021,10 @@
             if([a,b,c,d].some(x=>x===null||!Number.isFinite(x)))return true;
             return a<d&&b>c;
         };
-        async function loadUnavailable(){
+        async function loadUnavailable(start,end){
             const ids=Object.keys(STORE_CONFIG);
             const result=await Promise.all(ids.map(async storeId=>{
-                const snap=await getDocs(getCollection('leaves',storeId));
+                const snap=await getDocs(dateRangeQuery('leaves',storeId,start,end));
                 return snap.docs.map(d=>({...d.data(),id:d.id,storeId}));
             }));
             return result.flat();
@@ -1988,7 +2054,7 @@
         async function findCrossStoreConflict(emp,date,candidate) {
             const ids=employeeStoreIds(emp).filter(id=>id!==state.storeId);
             for(const storeId of ids){
-                const snap=await getDocs(getCollection('shifts',storeId));
+                const snap=await getDocs(exactDateQuery('shifts',storeId,date));
                 for(const d of snap.docs){
                     const s={id:d.id,...d.data()};
                     const sameEmployee=s.employeeId? s.employeeId===emp.id : normalizeEmail(s.email)===normalizeEmail(emp.email);
@@ -2000,10 +2066,11 @@
 
         async function loadExternalMonthShifts() {
             const map=new Map();
+            const bounds=monthBounds(state.currentMonth);
             const supportEmployees=state.employees.filter(emp=>employeeStoreIds(emp).length>1);
             const stores=[...new Set(supportEmployees.flatMap(emp=>employeeStoreIds(emp)).filter(id=>id!==state.storeId))];
             for(const storeId of stores){
-                const snap=await getDocs(getCollection('shifts',storeId));
+                const snap=await getDocs(dateRangeQuery('shifts',storeId,bounds.start,bounds.end));
                 snap.forEach(d=>{
                     const s={id:d.id,storeId,...d.data()};
                     if(!s.date?.startsWith(state.currentMonth))return;
@@ -2137,7 +2204,7 @@
                 if(!enabling){
                     const today=taipeiToday();
                     for(const storeId of removedIds){
-                        const snap=await getDocs(getCollection('shifts',storeId));
+                        const snap=await getDocs(query(getCollection('shifts',storeId),where('date','>=',today)));
                         const future=snap.docs.map(d=>d.data()).find(x=>x.employeeId===emp.id&&x.date>=today);
                         if(future)return Modal.show({type:'alert',title:'尚有支援班次',message:`${emp.name} 在${STORE_CONFIG[storeId]?.name||storeId}仍有 ${future.date} 的未來班次。請先刪除該班次，再取消跨店支援。`});
                     }
@@ -2194,17 +2261,21 @@
 
             if(!dates.length)return Modal.show({type:'alert',message:'這個範圍內沒有符合條件的日期'});
 
-            for(const date of dates){
-                const duplicate=state.leaves.find(l=>matchesEmployee(l,emp)&&l.date===date&&(l.period==='all'||period==='all'||l.period===period));
-                if(duplicate)return Modal.show({type:'alert',message:`${date} 已有重複不可排班紀錄。`});
-            }
-
             const storeId=state.storeId;
+            const sortedDates=[...dates].sort(),from=sortedDates[0],until=nextDay(sortedDates[sortedDates.length-1]);
+            try{
+                const snap=await getDocs(dateRangeQuery('leaves',storeId,from,until));
+                const existing=snap.docs.map(d=>d.data());
+                for(const date of dates){
+                    const duplicate=existing.find(l=>matchesEmployee(l,emp)&&l.date===date&&(l.period==='all'||period==='all'||l.period===period));
+                    if(duplicate)return Modal.show({type:'alert',message:`${date} 已有重複不可排班紀錄。`});
+                }
+            }catch(err){return Modal.show({type:'alert',message:'無法確認既有不可排班紀錄，未儲存。'});}
             const def=STORE_CONFIG[storeId].shifts.find(x=>x.name===period);
             const record={employeeId:emp.id,email:emp.email||'',name:emp.name,type,period,storeId,startTime:def?.startTime||'',endTime:def?.endTime||''};
             const conflicts=[];
             try{
-                const all=await Promise.all(Object.keys(STORE_CONFIG).map(async id=>({id,snap:await getDocs(getCollection('shifts',id))})));
+                const all=await Promise.all(Object.keys(STORE_CONFIG).map(async id=>({id,snap:await getDocs(dateRangeQuery('shifts',id,from,until))})));
                 for(const {id,snap} of all)for(const d of snap.docs){const sh=d.data();if(dates.includes(sh.date)&&unavailableMatches(sh,emp)&&unavailableOverlaps(record,sh,id))conflicts.push(sh.date+' '+STORE_CONFIG[id].name);}
             }catch(err){return Modal.show({type:'alert',message:'無法確認既有班次，未儲存。'});}
             const save=async()=>{
@@ -2220,8 +2291,10 @@
             if(!isAdmin())return;
             if(!state.employees.length)return Modal.show({type:'alert',message:'目前分店無夥伴可排班'});
             Modal.show({type:'confirm',message:`確定為 ${currentStore().name} ${state.currentMonth} 重新排班？\n舊班表會先清除；彈性／備用班型不會自動建立。`,onConfirm:async()=>{
+                if(!scheduleIsReady())return Modal.show({type:'alert',message:'班表尚未同步，請稍候。'});
+                const bounds=monthBounds(state.currentMonth);
                 let unavailable;
-                try{unavailable=await loadUnavailable();}catch(err){return Modal.show({type:'alert',message:'不可排班資料讀取失敗，未重新排班。'});}
+                try{unavailable=await loadUnavailable(bounds.start,bounds.end);}catch(err){return Modal.show({type:'alert',message:'不可排班資料讀取失敗，未重新排班。'});}
                 const externalShifts=await loadExternalMonthShifts();
                 for(const s of state.shifts.filter(s=>s.date.startsWith(state.currentMonth)))await deleteDoc(getDocRef('shifts',s.id));
                 const [year,month]=state.currentMonth.split('-').map(Number),days=new Date(year,month,0).getDate();let count=0;
@@ -2243,7 +2316,7 @@
                 Modal.show({type:'alert',message:`排班完成，共新增 ${count} 個班次。`});
             }});
         };
-        window.clearSchedule=()=>{if(!isAdmin())return;Modal.show({type:'confirm',title:'清空班表',message:`確定清空 ${currentStore().name} ${state.currentMonth} 的所有班次？`,onConfirm:async()=>{for(const s of state.shifts.filter(s=>s.date.startsWith(state.currentMonth)))await deleteDoc(getDocRef('shifts',s.id));}});};
+        window.clearSchedule=()=>{if(!isAdmin())return;if(!scheduleIsReady())return Modal.show({type:'alert',message:'班表尚未同步，請稍候。'});Modal.show({type:'confirm',title:'清空班表',message:`確定清空 ${currentStore().name} ${state.currentMonth} 的所有班次？`,onConfirm:async()=>{for(const s of state.shifts.filter(s=>s.date.startsWith(state.currentMonth)))await deleteDoc(getDocRef('shifts',s.id));}});};
 
         window.openDayModal = date => {
             if(!isAdmin())return;
@@ -2285,7 +2358,7 @@
         };
 
         async function createQuickShift(emp,def,override={}){
-            if(!emp||!def||!state.selectedDate)return false;
+            if(!emp||!def||!state.selectedDate||!scheduleIsReady())return false;
             const startTime=override.startTime??def.startTime??'';
             const endTime=override.endTime??def.endTime??'';
             const breakStart=override.breakStart??def.breakStart??'';
@@ -2294,7 +2367,7 @@
 
             if(!startTime||!endTime)return false;
             let unavailable;
-            try{unavailable=await loadUnavailable();}catch(err){Modal.show({type:'alert',message:'不可排班資料讀取失敗，未新增班次。'});return false;}
+            try{unavailable=await loadUnavailable(state.selectedDate,nextDay(state.selectedDate));}catch(err){Modal.show({type:'alert',message:'不可排班資料讀取失敗，未新增班次。'});return false;}
             const leave=unavailable.find(l=>unavailableMatches(l,emp)&&l.date===state.selectedDate&&unavailableOverlaps(l,{shift:def.name,startTime,endTime}));
             if(leave){
                 Modal.show({type:'alert',message:`${emp.name} 當天已有「${leave.period==='all'?'全天':leave.period}」不可排班紀錄。`});
@@ -2371,7 +2444,7 @@
         window.switchMainTab = view => {
             if(!isAdmin()&&view!=='schedule')view='schedule';state.view=view;
             ['home','report','schedule','staff','list'].forEach(v=>{const el=getEl('view-'+v),nav=getEl('nav-'+v);el?.classList.toggle('hidden',v!==view);if(nav){nav.classList.toggle('text-coffee-600',v===view);nav.classList.toggle('text-stone-400',v!==view);}});
-            rerenderCurrentView();applyRoleUI();
+            refreshDateSubscriptions();rerenderCurrentView();applyRoleUI();
         };
         window.switchListTab=tab=>{state.listTab=tab;getEl('list-tx-container').classList.toggle('hidden',tab!=='tx');getEl('list-attn-container').classList.toggle('hidden',tab!=='attn');['tx','attn'].forEach(k=>{const b=getEl('ltab-'+k),active=k===tab;b.classList.toggle('border-coffee-600',active);b.classList.toggle('text-coffee-700',active);b.classList.toggle('border-transparent',!active);b.classList.toggle('text-stone-400',!active);});};
 
@@ -2381,8 +2454,8 @@
         window.safeDeleteTx=id=>{if(isAdmin())Modal.show({type:'confirm',title:'刪除',message:'確定刪除此紀錄？',onConfirm:()=>deleteDoc(getDocRef('transactions',id))});};
         window.setType=t=>{state.type=t;const i=getEl('btn-in'),o=getEl('btn-out');getEl('income-options').classList.toggle('hidden',t!=='in');getEl('expense-options').classList.toggle('hidden',t==='in');i.className=t==='in'?'flex-1 py-2.5 rounded-lg text-sm font-bold bg-green-600 text-white shadow-sm':'flex-1 py-2.5 rounded-lg text-sm font-bold text-gray-400';o.className=t==='out'?'flex-1 py-2.5 rounded-lg text-sm font-bold bg-red-400 text-white shadow-sm':'flex-1 py-2.5 rounded-lg text-sm font-bold text-gray-400';};
         window.updateItemSelect=()=>{const cat=getEl('cat-select').value,is=getEl('item-select'),ci=getEl('custom-note'),ar=getEl('select-arrow'),sd=getEl('stock-details');is.innerHTML='';if(cat==='stock'){is.classList.remove('hidden');ar.classList.remove('hidden');ci.classList.add('hidden');sd.classList.remove('hidden');CONFIG.items.forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;is.appendChild(o);});}else{sd.classList.add('hidden');const fixed=['rent','mgmt'].includes(cat);is.classList.add('hidden');ar.classList.add('hidden');ci.classList.toggle('hidden',fixed);}};
-        window.switchReportTab=v=>{state.reportView=v;['chart','stock','attn','payroll'].forEach(k=>{getEl('report-'+k)?.classList.toggle('hidden',k!==v);const b=getEl('subtab-'+k);if(!b)return;const active=k===v;b.classList.toggle('ring-2',active);b.classList.toggle('ring-[#CFAEAA]',active);b.classList.toggle('shadow-md',active);b.classList.toggle('opacity-70',!active);b.classList.toggle('opacity-100',active);});if(v==='payroll')renderPayrollReport();};
-        window.changeReportPeriod=p=>{state.reportPeriod=p;['month','quarter','half','year'].forEach(k=>{getEl('rp-'+k).className=k===p?'flex-1 py-1.5 rounded-lg text-xs font-bold bg-white text-coffee-700 shadow-sm transition-all':'flex-1 py-1.5 rounded-lg text-xs font-bold text-stone-500 transition-all';});renderReport();};
+        window.switchReportTab=v=>{state.reportView=v;['chart','stock','attn','payroll'].forEach(k=>{getEl('report-'+k)?.classList.toggle('hidden',k!==v);const b=getEl('subtab-'+k);if(!b)return;const active=k===v;b.classList.toggle('ring-2',active);b.classList.toggle('ring-[#CFAEAA]',active);b.classList.toggle('shadow-md',active);b.classList.toggle('opacity-70',!active);b.classList.toggle('opacity-100',active);});refreshDateSubscriptions();rerenderCurrentView();};
+        window.changeReportPeriod=p=>{state.reportPeriod=p;['month','quarter','half','year'].forEach(k=>{getEl('rp-'+k).className=k===p?'flex-1 py-1.5 rounded-lg text-xs font-bold bg-white text-coffee-700 shadow-sm transition-all':'flex-1 py-1.5 rounded-lg text-xs font-bold text-stone-500 transition-all';});refreshDateSubscriptions();rerenderCurrentView();};
 
         function renderStaff(){
             const list=getEl('staff-list');if(!list)return;
@@ -2472,6 +2545,8 @@
 
         function render(){const c=state.transactions.filter(t=>t.date?.startsWith(state.currentMonth));let inc=0,exp=0;c.forEach(t=>t.type==='in'?inc+=Number(t.amount)||0:exp+=Number(t.amount)||0);setText('disp-income',formatMoney(inc));setText('disp-expense',formatMoney(exp));const net=inc-exp,ne=getEl('disp-net');if(ne){ne.textContent=formatMoney(net);ne.className=`text-xl font-bold font-mono ${net>=0?'text-coffee-700':'text-red-500'}`;}const tb=getEl('transaction-list');if(tb){tb.innerHTML='';getEl('empty-msg').classList.toggle('hidden',c.length>0);c.forEach(t=>{let name=t.name;if(t.qty&&t.cat==='stock')name+=` <span class="text-[10px] bg-orange-100 px-1 rounded">${t.qty}${t.unit}</span>`;const d=document.createElement('div');d.className='flex justify-between items-center p-4';d.innerHTML=`<div><div class="text-xs text-stone-400">${t.date.slice(5)}</div><b class="text-sm">${name}</b></div><div class="flex items-center gap-2"><b class="${t.type==='in'?'text-green-600':'text-coffee-700'}">${formatMoney(t.amount)}</b><button onclick="safeDeleteTx('${t.id}')" class="text-stone-300">✕</button></div>`;tb.appendChild(d);});}}
 
+        let payrollRenderTimer=null,payrollLastKey='';
+        function queuePayrollReport(force=false){const key=state.currentMonth+'|'+state.storeId;if(!force&&key===payrollLastKey)return;clearTimeout(payrollRenderTimer);payrollRenderTimer=setTimeout(()=>{if(state.view==='report'&&state.reportView==='payroll'){payrollLastKey=key;renderPayrollReport();}},160);}
         async function renderPayrollReport(){
             const list=getEl('payroll-store-list'),loading=getEl('payroll-report-loading');
             if(!list||!loading)return;
@@ -2489,7 +2564,7 @@
                 const rawStores=await Promise.all(storeIds.map(async storeId=>{
                     const [empSnap,shiftSnap]=await Promise.all([
                         getDocs(collection(db,'stores',storeId,'employees')),
-                        getDocs(collection(db,'stores',storeId,'shifts'))
+                        getDocs(dateRangeQuery('shifts',storeId,cycle.start,nextDay(cycle.end)))
                     ]);
                     const employees=[];
                     empSnap.forEach(d=>employees.push({id:d.id,...d.data()}));
@@ -2501,7 +2576,7 @@
                     return{storeId,employees,shifts};
                 }));
 
-                if(requestId!==payrollReportRequestId)return;
+                if(requestId!==payrollReportRequestId||state.currentMonth!==cycle.payrollMonth||state.view!=='report'||state.reportView!=='payroll')return;
 
                 const globalEmployees=new Map();
                 const stores={};
@@ -2644,8 +2719,8 @@
                 loading.classList.add('hidden');
             }catch(err){
                 console.error('renderPayrollReport failed',err);
-                if(requestId!==payrollReportRequestId)return;
-                loading.classList.remove('hidden');
+                if(requestId!==payrollReportRequestId||state.currentMonth!==cycle.payrollMonth||state.view!=='report'||state.reportView!=='payroll')return;
+                payrollLastKey='';loading.classList.remove('hidden');
                 loading.textContent='人事成本讀取失敗：'+(err.message||'請稍後重新開啟報表');
             }
         }
@@ -2683,7 +2758,7 @@
                 al.appendChild(d);
             });
             getEl('attn-stats-empty').classList.toggle('hidden',any);
-            if(state.reportView==='payroll')renderPayrollReport();
+            // Payroll reads are batched separately by queuePayrollReport.
         }
 
         window.migrateLegacyXinyiData = () => {
@@ -2705,12 +2780,11 @@
         window.updateSupportEligibility();
         window.changeMonthValue=value=>{
             if(!value||value===state.currentMonth){
-                if(state.view==='staff')renderStaff();
-                else rerenderCurrentView();
                 return;
             }
-            state.currentMonth=value;
-            rerenderCurrentView();
+            state.currentMonth=normalizeMonthKey(value)||state.currentMonth;
+            state.selectedDate=null;getEl('day-modal')?.classList.add('hidden');
+            refreshDateSubscriptions();rerenderCurrentView();
         };
         getEl('month-select').addEventListener('input',e=>window.changeMonthValue(e.target.value));
         getEl('month-select').addEventListener('change',e=>window.changeMonthValue(e.target.value));
