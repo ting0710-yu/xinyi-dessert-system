@@ -1052,7 +1052,7 @@
         const formatMoney = n => new Intl.NumberFormat('zh-TW',{style:'currency',currency:'TWD',maximumFractionDigits:0}).format(Number(n)||0);
         const normalizeEmail = email => String(email||'').trim().toLowerCase();
         // Bonus awards use an isolated verified Google session; legacy admin login is unchanged.
-        const BONUS_AWARDS_ENABLED=false;
+        const BONUS_AWARDS_ENABLED = true;
         const BONUS_OWNER_EMAIL='ting820710@gmail.com';
         const BONUS_ITEMS=[
             {key:'discipline',label:'個人自律、服儀及服務表現'},
