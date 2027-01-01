@@ -724,6 +724,10 @@
                     <span>• 系統會阻擋同一員工在兩家店的重疊班次</span>
                 </div>
             </div>
+            <section class="bg-white/70 rounded-[22px] p-4 border border-white/50 flex flex-wrap items-center justify-between gap-3">
+                <div><h3 class="font-bold text-[#655457]">本期獎金管理</h3><p id="bonus-owner-status" class="text-xs text-[#957D82] mt-1">僅限指定 Google 帳號操作；資料庫權限尚待確認。</p></div>
+                <button id="bonus-owner-login" onclick="loginBonusOwner()" class="bg-[#B78684] text-white px-3 py-2 rounded-xl text-sm font-bold">Google 管理者驗證</button>
+            </section>
             <div id="staff-list" class="space-y-3"></div>
             <div id="staff-empty" class="text-center text-stone-400 py-10 bg-white rounded-2xl border border-stone-100">尚無員工資料，請新增</div>
         </div>
@@ -923,7 +927,7 @@
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import {
             getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot,
-            setDoc, getDoc, getDocs, runTransaction, query, where
+            setDoc, getDoc, getDocs, runTransaction, query, where, serverTimestamp
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         const firebaseConfig = {
@@ -1047,6 +1051,94 @@
         const setText = (id,val) => { const el=getEl(id); if(el) el.textContent=val; };
         const formatMoney = n => new Intl.NumberFormat('zh-TW',{style:'currency',currency:'TWD',maximumFractionDigits:0}).format(Number(n)||0);
         const normalizeEmail = email => String(email||'').trim().toLowerCase();
+        // Bonus awards use an isolated verified Google session; legacy admin login is unchanged.
+        const BONUS_AWARDS_ENABLED=false;
+        const BONUS_OWNER_EMAIL='ting820710@gmail.com';
+        const BONUS_ITEMS=[
+            {key:'discipline',label:'個人自律、服儀及服務表現'},
+            {key:'support',label:'主動協助、帶班、帶人及支援代班'},
+            {key:'team',label:'團隊營運及服務品質獎金（誠品南西適用）',team:true}
+        ];
+        const bonusApp=initializeApp(firebaseConfig,'bonusOwnerPortal');
+        const bonusAuth=getAuth(bonusApp),bonusDb=getFirestore(bonusApp);
+        let bonusOwner=null,bonusUnsub=null,bonusPeriod='',bonusReady=false,bonusError=false;
+        let bonusRecords=new Map();
+        const bonusPending=new Set();
+        function isBonusOwner(user){return !!user&&user.emailVerified===true&&normalizeEmail(user.email)===BONUS_OWNER_EMAIL&&user.providerData.some(p=>p.providerId==='google.com');}
+        function updateBonusOwnerStatus(){
+            const btn=getEl('bonus-owner-login');
+            if(btn){btn.textContent=bonusOwner?'解除獎金登入':'Google 管理者驗證';}
+            setText('bonus-owner-status',!BONUS_AWARDS_ENABLED?'獎金開關預設關閉；待資料庫權限確認後才可操作。':!bonusOwner?'僅限指定 Google 帳號操作。':bonusError?'獎金資料讀取失敗，請重新登入。':bonusReady?'已驗證管理者，可逐項確認獎金。':'已驗證管理者，載入獎金資料…');
+        }
+        function refreshBonusAwards(){
+            const wanted=BONUS_AWARDS_ENABLED&&bonusOwner&&state.view==='staff'?state.currentMonth:'';
+            if(wanted===bonusPeriod)return;
+            if(bonusUnsub)bonusUnsub();
+            bonusUnsub=null;bonusPeriod=wanted;bonusReady=false;bonusError=false;bonusRecords=new Map();
+            if(!wanted){updateBonusOwnerStatus();return;}
+            bonusUnsub=onSnapshot(collection(bonusDb,'bonusAwards',wanted,'employees'),{includeMetadataChanges:true},snap=>{
+                if(wanted!==bonusPeriod||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+                bonusRecords=new Map(snap.docs.map(d=>[d.id,d.data()]));bonusReady=true;bonusError=false;updateBonusOwnerStatus();
+                if(state.view==='staff'&&state.readyCols.has('employees')&&state.readyCols.has('shifts'))renderStaff();
+            },err=>{
+                if(wanted!==bonusPeriod)return;
+                bonusReady=false;bonusError=true;bonusRecords=new Map();console.error('bonus awards:',err.code);updateBonusOwnerStatus();
+                if(state.view==='staff'&&state.readyCols.has('employees')&&state.readyCols.has('shifts'))renderStaff();
+            });
+        }
+        window.loginBonusOwner=async()=>{
+            if(bonusOwner){await signOut(bonusAuth);return;}
+            try{
+                const result=await signInWithPopup(bonusAuth,googleProvider);
+                if(!isBonusOwner(result.user)){await signOut(bonusAuth);Modal.show({type:'alert',message:'此 Google 帳號無獎金管理權限。'});}
+            }catch(err){Modal.show({type:'alert',message:'Google 驗證失敗：'+(err.code||'請稍後再試')});}
+        };
+        onAuthStateChanged(bonusAuth,user=>{
+            bonusOwner=isBonusOwner(user)?user:null;
+            refreshBonusAwards();updateBonusOwnerStatus();
+            if(state.view==='staff'&&state.readyCols.has('employees')&&state.readyCols.has('shifts'))renderStaff();
+        });
+        function renderBonusControls(card,employee){
+            const email=normalizeEmail(employee.email),record=bonusRecords.get(email)||{};
+            const box=document.createElement('div');
+            box.className='mt-3 pt-3 border-t border-[#DCCDC9] space-y-2';
+            const title=document.createElement('div');title.className='text-xs font-bold text-[#7B6065]';title.textContent='本期獎金確認';box.appendChild(title);
+            for(const item of BONUS_ITEMS){
+                const eligible=!item.team||employeeStoreIds(employee).includes('nanxi');
+                const on=BONUS_AWARDS_ENABLED&&bonusReady&&eligible&&record[item.key]===true;
+                const pending=bonusPending.has(state.currentMonth+'/'+email);
+                const row=document.createElement('div');row.className='flex items-center justify-between gap-3 py-1';
+                const label=document.createElement('span');label.className='text-xs font-medium text-[#655457]';label.textContent=item.label;
+                const button=document.createElement('button');button.type='button';button.setAttribute('role','switch');button.setAttribute('aria-label',item.label);button.setAttribute('aria-checked',String(on));
+                button.className='relative shrink-0 transition-colors disabled:cursor-not-allowed';button.style.cssText='width:48px;height:28px;min-height:28px;min-width:48px;border-radius:999px!important;background:'+(on?'#78A484':'#C5BCB9');
+                const thumb=document.createElement('span');thumb.style.cssText='position:absolute;top:2px;left:'+(on?'22px':'2px')+';width:24px;height:24px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;transition:left .2s';
+                button.appendChild(thumb);
+                button.disabled=!BONUS_AWARDS_ENABLED||!bonusOwner||!bonusReady||!email||!eligible||pending;
+                button.title=!eligible?'不適用':!email?'請先綁定 Google 帳號':on?'已取得':'尚未確認';
+                button.onclick=()=>toggleBonusAward(employee,item.key,!on);
+                row.append(label,button);box.appendChild(row);
+            }
+            card.appendChild(box);
+        }
+        async function toggleBonusAward(employee,key,next){
+            if(!BONUS_AWARDS_ENABLED||!isBonusOwner(bonusAuth.currentUser)||!bonusReady||!BONUS_ITEMS.some(x=>x.key===key))return;
+            const email=normalizeEmail(employee.email),period=state.currentMonth;
+            if(!email||!state.employees.some(e=>e.id===employee.id)||key==='team'&&!employeeStoreIds(employee).includes('nanxi')||period!==bonusPeriod)return;
+            const pendingKey=period+'/'+email;
+            if(bonusPending.has(pendingKey))return;
+            bonusPending.add(pendingKey);renderStaff();
+            try{
+                const ref=doc(bonusDb,'bonusAwards',period,'employees',email);
+                await runTransaction(bonusDb,async tx=>{
+                    const snap=await tx.get(ref),old=snap.data()||{};
+                    const data={discipline:old.discipline===true,support:old.support===true,team:old.team===true};
+                    data[key]=next===true;
+                    tx.set(ref,{...data,updatedAt:serverTimestamp()});
+                });
+            }catch(err){Modal.show({type:'alert',message:'獎金設定未儲存：'+(err.code||'請稍後再試')});}
+            finally{bonusPending.delete(pendingKey);if(state.view==='staff')renderStaff();}
+        }
+
         const NANXI_EXTRA_EMAILS = ['yguo6976@gmail.com','t10230816@gmail.com','yun101838@gmail.com'];
         const PINZHEN_EMAIL = 'jennyhuang0403@gmail.com';
         const YIXUAN_EMAIL = 'betty0525nice@gmail.com';
@@ -1758,6 +1850,7 @@
         }
 
         function rerenderCurrentView(changedCol) {
+            refreshBonusAwards();
             const required=state.view==='schedule'?(isAdmin()?['shifts','leaves','employees']:['shifts','leaves']):
                 state.view==='staff'?['employees','shifts']:
                 state.view==='home'?['shifts']:
@@ -2493,6 +2586,7 @@
                 const d=document.createElement('div');
                 d.className='bg-white p-4 rounded-xl shadow-sm border border-stone-100';
                 d.innerHTML=`<div class="flex justify-between items-start mb-3"><div class="flex items-center gap-2"><span class="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs" style="background:${e.color||'#a67c52'}">${e.name[0]}</span><div><div class="font-bold text-coffee-800 text-lg">${e.name}<span class="text-[10px] ml-2 bg-coffee-50 text-coffee-600 px-1.5 py-0.5 rounded">${employeeStoreIds(e).map(id=>STORE_CONFIG[id]?.name||id).join('＋')}</span>${employeeStoreIds(e).length>1?'<span class="text-[10px] ml-1 bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded">跨店支援</span>':''}</div><div class="text-xs text-stone-500">${e.email||'未綁定 Google'}｜時薪 $${wage}</div><div class="text-[10px] text-[#957D82] mt-0.5">計薪 ${formatShortDate(cycle.start)}～${formatShortDate(cycle.end)}｜${cycle.payrollMonth>='2026-11'?formatShortDate(cycle.payday)+' 發薪':cycle.label}</div></div></div><div class="flex items-center gap-1">${e.role==='木白匠'?`<button onclick="toggleCrossStoreSupport('${e.id}')" class="text-[10px] font-bold px-2 py-1 rounded ${employeeStoreIds(e).length>1?'bg-amber-50 text-amber-700':'bg-coffee-50 text-coffee-700'}">${employeeStoreIds(e).length>1?'取消跨店':'開啟跨店'}</button>`:''}<button onclick="deleteStaff('${e.id}')" class="text-stone-300 p-1">✕</button></div></div><div class="grid grid-cols-3 gap-2 text-center bg-stone-50 rounded-lg p-2 text-xs mb-2"><div>一般 <b class="text-coffee-700">${normal}h</b></div><div>法定假日 <b class="text-red-500">${holiday}h</b></div><div>本期 <b class="text-[#7B6065]">${total}h</b></div></div><div class="grid grid-cols-2 gap-2 text-center bg-stone-50 rounded-lg p-2"><div><div class="text-[10px] text-stone-400">激勵獎金</div><b class="text-green-600">+$${bonus}</b></div><div><div class="text-[10px] text-stone-400">預估薪資</div><b>$${salary.toLocaleString()}</b></div></div>`;
+                renderBonusControls(d,e);
                 list.appendChild(d);
             });
         }
