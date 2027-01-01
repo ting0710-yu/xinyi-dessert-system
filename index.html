@@ -1186,6 +1186,11 @@
         };
         const matchesEmployee = (record, emp) => record.employeeId ? record.employeeId===emp.id : record.name===emp.name;
 
+        const sameStoreIds = (actual, expected) => Array.isArray(actual) &&
+            actual.length === expected.length && expected.every(id=>actual.includes(id));
+        const hasExpectedFields = (actual, expected) => !!actual && Object.entries(expected).every(([key,value])=>
+            key==='storeIds' ? sameStoreIds(actual[key],value) : actual[key]===value);
+
         async function ensureNanxiExtraAccounts() {
             for(const email of NANXI_EXTRA_EMAILS){
                 try{
@@ -1200,6 +1205,17 @@
                     const targetIds=[...new Set([...currentIds,'nanxi'])].filter(id=>STORE_CONFIG[id]);
                     const primaryStoreId=profile.primaryStoreId||profile.storeId||currentIds[0]||'xinyi';
                     const sourceStore=currentIds.find(id=>id!=='nanxi')||primaryStoreId;
+                    const targetRef=doc(db,'stores','nanxi','employees',employeeId);
+                    const targetSnap=await getDoc(targetRef);
+                    const target=targetSnap.exists()?targetSnap.data():null;
+                    const directoryPatch={storeIds:targetIds,crossStoreSupport:true};
+                    const targetExpected={email,primaryStoreId,storeIds:targetIds,storeId:'nanxi',crossStoreSupport:true,
+                        ...(profile.name?{name:profile.name}:{}),...(profile.jobRole?{role:profile.jobRole}:{})};
+                    // The grant is already in place: don't read the source or rewrite either document.
+                    if(hasExpectedFields(target,targetExpected)){
+                        if(!hasExpectedFields(profile,directoryPatch))await setDoc(directoryRef,{...directoryPatch,updatedAt:Date.now()},{merge:true});
+                        continue;
+                    }
 
                     let source={};
                     if(sourceStore&&STORE_CONFIG[sourceStore]){
@@ -1219,12 +1235,8 @@
                     };
                     delete base.id;
 
-                    await setDoc(doc(db,'stores','nanxi','employees',employeeId),{...base,storeId:'nanxi'},{merge:true});
-                    await setDoc(directoryRef,{
-                        storeIds:targetIds,
-                        crossStoreSupport:true,
-                        updatedAt:Date.now()
-                    },{merge:true});
+                    await setDoc(targetRef,{...base,storeId:'nanxi'},{merge:true});
+                    if(!hasExpectedFields(profile,directoryPatch))await setDoc(directoryRef,{...directoryPatch,updatedAt:Date.now()},{merge:true});
                 }catch(err){
                     console.error('Nanxi extra account sync failed:',email,err);
                 }
@@ -1369,7 +1381,7 @@
                 }
 
                 const syncKey='xuxu:display-name-sync-v2:'+employeeId+':'+name+':'+email;
-                try{if(directoryData.name===name&&sessionStorage.getItem(syncKey)==='done')return true;}catch(_){}
+                try{if(directoryData.name===name&&(localStorage.getItem(syncKey)==='done'||sessionStorage.getItem(syncKey)==='done'))return true;}catch(_){}
                 let updated=0;
                 for(const storeId of Object.keys(STORE_CONFIG)){
                     // 夥伴主檔
@@ -1409,7 +1421,7 @@
                 }
 
                 if(directoryData.name!==name||normalizeEmail(directoryData.email||'')!==email) await setDoc(directoryRef,{name,email,updatedAt:Date.now()},{merge:true});
-                try{sessionStorage.setItem(syncKey,'done');}catch(_){}
+                try{localStorage.setItem(syncKey,'done');}catch(_){try{sessionStorage.setItem(syncKey,'done');}catch(__){}}
                 console.info('Display name sync complete',name,email,updated);
                 return true;
             }catch(err){
@@ -1434,8 +1446,21 @@
                     }
                 }
 
-                // 優先依 Email / employeeId 找既有夥伴；找不到才退回姓名。
-                for(const storeId of Object.keys(STORE_CONFIG)){
+                // Already-bound accounts are resolved by document ID rather than scanning staff lists.
+                const checkedEmployees=new Map();
+                const readEmployee=async storeId=>{
+                    if(!checkedEmployees.has(storeId))checkedEmployees.set(storeId,await getDoc(doc(db,'stores',storeId,'employees',employeeId)));
+                    return checkedEmployees.get(storeId);
+                };
+                if(employeeId){
+                    const candidateStores=validStoreIds([directoryData?.primaryStoreId,directoryData?.storeId,...(Array.isArray(directoryData?.storeIds)?directoryData.storeIds:[]),...Object.keys(STORE_CONFIG)]);
+                    for(const storeId of candidateStores){
+                        const snapshot=await readEmployee(storeId);
+                        if(snapshot.exists()){match={id:employeeId,storeId,data:snapshot.data()};break;}
+                    }
+                }
+                // Legacy unbound accounts may still need lookup by email/name.
+                if(!match)for(const storeId of Object.keys(STORE_CONFIG)){
                     const snap=await getDocs(collection(db,'stores',storeId,'employees'));
                     for(const employeeDoc of snap.docs){
                         const data=employeeDoc.data();
@@ -1451,16 +1476,6 @@
                 }
 
                 if(!employeeId&&match)employeeId=match.id;
-                if(!match&&employeeId){
-                    for(const storeId of Object.keys(STORE_CONFIG)){
-                        const employeeSnap=await getDoc(doc(db,'stores',storeId,'employees',employeeId));
-                        if(employeeSnap.exists()){
-                            match={id:employeeId,storeId,data:employeeSnap.data()};
-                            break;
-                        }
-                    }
-                }
-
                 if(!employeeId&&!match){
                     console.warn('Pinzhen Nanxi cross-store sync: employee not found',targetName,email);
                     return false;
@@ -1500,30 +1515,19 @@
                 delete base.id;
 
                 for(const storeId of targetStoreIds){
-                    await setDoc(
-                        doc(db,'stores',storeId,'employees',employeeId),
-                        {...base,storeId},
-                        {merge:true}
-                    );
+                    const snapshot=await readEmployee(storeId);
+                    const expected={name:base.name,email,primaryStoreId,storeIds:targetStoreIds,role:'木白匠',crossStoreSupport:true,storeId};
+                    if(!snapshot.exists()||!hasExpectedFields(snapshot.data(),expected)){
+                        await setDoc(doc(db,'stores',storeId,'employees',employeeId),{...base,storeId},{merge:true});
+                    }
                 }
-
-                await setDoc(
-                    doc(db,'employeeDirectory',email),
-                    {
-                        employeeId,
-                        name:base.name||targetName,
-                        email,
-                        primaryStoreId,
-                        storeId:primaryStoreId,
-                        storeIds:targetStoreIds,
-                        jobRole:'木白匠',
-                        role:'employee',
-                        crossStoreSupport:true,
-                        active:true,
-                        updatedAt:Date.now()
-                    },
-                    {merge:true}
-                );
+                const directoryPatch={
+                    employeeId,name:base.name||targetName,email,primaryStoreId,storeId:primaryStoreId,
+                    storeIds:targetStoreIds,jobRole:'木白匠',role:'employee',crossStoreSupport:true,active:true
+                };
+                if(!hasExpectedFields(directoryData,directoryPatch)){
+                    await setDoc(doc(db,'employeeDirectory',email),{...directoryPatch,updatedAt:Date.now()},{merge:true});
+                }
 
                 console.info('Pinzhen Nanxi cross-store sync complete',email,targetStoreIds);
                 return true;
@@ -1695,6 +1699,7 @@
 
         window.changeStore = async storeId => {
             if(!isAdmin()&&!state.accessibleStoreIds.includes(storeId)) return;
+            if(storeId===state.storeId&&state.subscriptions.size&&!state.errorCols.size)return;
             await changeStoreInternal(storeId);
         };
 
@@ -2562,17 +2567,17 @@
             try{
                 const storeIds=Object.keys(STORE_CONFIG);
                 const rawStores=await Promise.all(storeIds.map(async storeId=>{
-                    const [empSnap,shiftSnap]=await Promise.all([
-                        getDocs(collection(db,'stores',storeId,'employees')),
-                        getDocs(dateRangeQuery('shifts',storeId,cycle.start,nextDay(cycle.end)))
+                    // The current store's live subscriptions already cover the entire payroll cycle.
+                    const bounds=scheduleBounds(state.currentMonth);
+                    const reuse=storeId===state.storeId&&cycle.start>=bounds.start&&nextDay(cycle.end)<=bounds.end;
+                    const readRows=async(col,ref)=>reuse&&state.readyCols.has(col)
+                        ? [...state[col]]
+                        : (await getDocs(ref)).docs.map(d=>({id:d.id,...d.data()}));
+                    const [employees,allShifts]=await Promise.all([
+                        readRows('employees',collection(db,'stores',storeId,'employees')),
+                        readRows('shifts',dateRangeQuery('shifts',storeId,cycle.start,nextDay(cycle.end)))
                     ]);
-                    const employees=[];
-                    empSnap.forEach(d=>employees.push({id:d.id,...d.data()}));
-                    const shifts=[];
-                    shiftSnap.forEach(d=>{
-                        const x={id:d.id,...d.data()};
-                        if(x.date&&x.date>=cycle.start&&x.date<=cycle.end)shifts.push(x);
-                    });
+                    const shifts=allShifts.filter(x=>x.date&&x.date>=cycle.start&&x.date<=cycle.end);
                     return{storeId,employees,shifts};
                 }));
 
